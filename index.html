@@ -1,0 +1,2754 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>朝鲜全境 3D 立体地图与城市建筑巡礼</title>
+    <!-- 引入 Tailwind CSS -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <!-- 引入 Three.js (r128) 及 GLTFLoader / DRACOLoader 扩展 -->
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/loaders/GLTFLoader.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/loaders/DRACOLoader.js"></script>
+    <!-- 引入 Google Fonts 思源宋体与思源黑体 -->
+    <link href="https://fonts.googleapis.com/css2?family=Noto+Sans+SC:wght@300;400;500;700&family=Noto+Serif+SC:wght@600;700;900&display=swap" rel="stylesheet">
+
+    <style>
+        :root {
+            --dprk-red: #ED1C27;
+            --dprk-blue: #024FA2;
+            --dprk-gold: #F5C342;
+            --glass-bg: rgba(10, 19, 36, 0.78);
+            --glass-border: rgba(255, 255, 255, 0.16);
+        }
+
+        * {
+            box-sizing: border-box;
+            user-select: none;
+            -webkit-tap-highlight-color: transparent;
+        }
+
+        body, html {
+            margin: 0;
+            padding: 0;
+            width: 100%;
+            height: 100%;
+            overflow: hidden;
+            font-family: 'Noto Sans SC', sans-serif;
+            background-color: #050a14;
+            color: #ffffff;
+        }
+
+        .font-serif-title {
+            font-family: 'Noto Serif SC', serif;
+        }
+
+        #canvas-container {
+            position: fixed;
+            inset: 0;
+            width: 100vw;
+            height: 100vh;
+            z-index: 1;
+            cursor: grab;
+        }
+
+        #canvas-container:active {
+            cursor: grabbing;
+        }
+
+        .poster-stripe {
+            height: 4px;
+            background: linear-gradient(90deg, 
+                var(--dprk-blue) 0%, var(--dprk-blue) 22%, 
+                #ffffff 22%, #ffffff 25%, 
+                var(--dprk-red) 25%, var(--dprk-red) 75%, 
+                #ffffff 75%, #ffffff 78%, 
+                var(--dprk-blue) 78%, var(--dprk-blue) 100%);
+        }
+
+        .glass-panel {
+            background: var(--glass-bg);
+            backdrop-filter: blur(16px);
+            -webkit-backdrop-filter: blur(16px);
+            border: 1px solid var(--glass-border);
+            box-shadow: 0 14px 40px rgba(0, 0, 0, 0.55);
+        }
+
+        .btn-gold-glow {
+            transition: all 0.28s cubic-bezier(0.22, 1, 0.36, 1);
+        }
+        .btn-gold-glow:hover {
+            border-color: var(--dprk-gold);
+            box-shadow: 0 0 16px rgba(245, 195, 66, 0.38);
+            transform: translateY(-1px);
+        }
+        .btn-gold-glow.active {
+            background: linear-gradient(135deg, rgba(237, 28, 39, 0.88), rgba(2, 79, 162, 0.88));
+            border-color: var(--dprk-gold);
+            box-shadow: 0 0 20px rgba(245, 195, 66, 0.5);
+        }
+
+        /* 3D 空间浮动标签 */
+        .landmark-tag {
+            position: absolute;
+            transform: translate(-50%, -100%);
+            pointer-events: auto;
+            cursor: pointer;
+            transition: transform 0.25s ease, opacity 0.3s ease;
+            z-index: 10;
+        }
+        .landmark-tag:hover {
+            transform: translate(-50%, -108%) scale(1.06);
+            z-index: 20;
+        }
+        .tag-dot {
+            width: 10px;
+            height: 10px;
+            background: var(--dprk-gold);
+            border: 2px solid var(--dprk-red);
+            border-radius: 50%;
+            box-shadow: 0 0 10px var(--dprk-gold);
+            animation: pulse-dot 2s infinite;
+        }
+
+        @keyframes pulse-dot {
+            0% { transform: scale(0.95); box-shadow: 0 0 0 0 rgba(245, 195, 66, 0.75); }
+            70% { transform: scale(1.12); box-shadow: 0 0 0 8px rgba(245, 195, 66, 0); }
+            100% { transform: scale(0.95); box-shadow: 0 0 0 0 rgba(245, 195, 66, 0); }
+        }
+
+        .custom-scroll::-webkit-scrollbar {
+            width: 5px;
+            height: 5px;
+        }
+        .custom-scroll::-webkit-scrollbar-track {
+            background: rgba(255, 255, 255, 0.05);
+            border-radius: 4px;
+        }
+        .custom-scroll::-webkit-scrollbar-thumb {
+            background: rgba(245, 195, 66, 0.45);
+            border-radius: 4px;
+        }
+
+        #loader-overlay {
+            transition: opacity 0.7s ease, visibility 0.7s ease;
+        }
+        .star-spin {
+            animation: spinSlow 10s linear infinite;
+        }
+        @keyframes spinSlow {
+            from { transform: rotate(0deg); }
+            to { transform: rotate(360deg); }
+        }
+
+        .slide-panel {
+            transition: transform 0.4s cubic-bezier(0.16, 1, 0.3, 1), opacity 0.35s ease;
+        }
+        .slide-hidden-right {
+            transform: translateX(115%);
+            opacity: 0;
+            pointer-events: none;
+        }
+        .slide-hidden-bottom {
+            transform: translateY(115%);
+            opacity: 0;
+            pointer-events: none;
+        }
+
+        /* 拖放 GLB 模型提示高亮框 */
+        #drop-zone-overlay {
+            transition: opacity 0.25s ease;
+        }
+    </style>
+</head>
+<body>
+
+    <!-- 初始高清 PBR 纹理烘焙加载遮罩 -->
+    <div id="loader-overlay" class="fixed inset-0 z-50 flex flex-col items-center justify-center bg-[#050a14] px-4 text-center">
+        <div class="relative w-24 h-24 mb-6 flex items-center justify-center">
+            <div class="absolute inset-0 rounded-full border-2 border-dashed border-[#F5C342]/70 star-spin"></div>
+            <div class="w-16 h-16 rounded-full bg-[#ED1C27] flex items-center justify-center shadow-[0_0_30px_rgba(237,28,39,0.75)] border-2 border-white">
+                <svg class="w-9 h-9 text-[#F5C342]" fill="currentColor" viewBox="0 0 24 24">
+                    <path d="M12 2l3.09 6.26L22 9.27l-5 4.87 1.18 6.88L12 17.77l-6.18 3.25L7 14.14 2 9.27l6.91-1.01L12 2z"/>
+                </svg>
+            </div>
+        </div>
+        <h2 class="font-serif-title text-2xl md:text-3xl font-bold tracking-widest text-white mb-2">朝鲜全境 · 3D 立体地形与城市画卷</h2>
+        <p id="loader-status" class="text-sm text-blue-200/85 tracking-wider">正在构建朝鲜全境数字高程地形与各大城市 PBR 建筑群...</p>
+    </div>
+
+    <!-- 全局消息提示条 (替代 alert) -->
+    <div id="toast-banner" class="fixed top-24 left-1/2 -translate-x-1/2 z-50 pointer-events-none opacity-0 transition-opacity duration-300">
+        <div class="glass-panel px-4 py-2.5 rounded-full border border-[#F5C342]/70 text-xs sm:text-sm font-medium text-white flex items-center gap-2 shadow-2xl">
+            <span class="text-[#F5C342]">✦</span>
+            <span id="toast-text">提示信息</span>
+        </div>
+    </div>
+
+    <!-- 拖放自定义 .glb 模型提示遮罩 -->
+    <div id="drop-zone-overlay" class="fixed inset-0 z-40 bg-[#024FA2]/70 backdrop-blur-md flex flex-col items-center justify-center pointer-events-none opacity-0 border-4 border-dashed border-[#F5C342] m-4 rounded-3xl">
+        <div class="text-5xl mb-3">📦</div>
+        <h3 class="font-serif-title text-2xl font-bold text-white mb-1">松开鼠标导入高精度 3D 模型</h3>
+        <p class="text-sm text-blue-100">支持 .glb / .gltf 格式的实景摄影测量或 AI 生成建筑模型</p>
+    </div>
+
+    <!-- 隐藏文件选择器 -->
+    <input type="file" id="glb-file-input" accept=".glb,.gltf" class="hidden">
+
+    <!-- 3D 场景主容器 -->
+    <div id="canvas-container"></div>
+
+    <!-- 3D 空间投影地标标签层 -->
+    <div id="tags-layer" class="fixed inset-0 pointer-events-none z-10 overflow-hidden"></div>
+
+    <!-- UI 覆盖层 -->
+    <div class="fixed inset-0 pointer-events-none z-20 flex flex-col justify-between">
+        
+        <!-- 顶部导航与工具栏 -->
+        <header class="pointer-events-auto w-full">
+            <div class="poster-stripe w-full"></div>
+            <div class="glass-panel mx-2 mt-2 md:mx-6 md:mt-4 rounded-2xl px-4 py-3 flex flex-wrap items-center justify-between gap-3">
+                
+                <!-- 品牌标题区 -->
+                <div class="flex items-center gap-3">
+                    <div class="w-10 h-10 rounded-xl bg-gradient-to-br from-[#ED1C27] to-[#9E0B13] border border-[#F5C342]/75 flex items-center justify-center shadow-lg shrink-0">
+                        <svg class="w-6 h-6 text-[#F5C342]" fill="currentColor" viewBox="0 0 24 24">
+                            <path d="M12 2l3.09 6.26L22 9.27l-5 4.87 1.18 6.88L12 17.77l-6.18 3.25L7 14.14 2 9.27l6.91-1.01L12 2z"/>
+                        </svg>
+                    </div>
+                    <div>
+                        <div class="flex items-center gap-2 flex-wrap">
+                            <h1 id="header-main-title" class="font-serif-title text-base sm:text-xl font-bold tracking-wider text-white">朝鲜全境 · 3D 立体巡礼</h1>
+                            <span id="header-mode-badge" class="text-[10px] font-bold px-2 py-0.5 rounded-full bg-[#ED1C27]/85 border border-[#F5C342]/70 text-[#F5C342]">全境沙盘模式</span>
+                        </div>
+                        <p class="text-[11px] text-slate-300 hidden md:block">点击地图城市信标进入专属 3D 建筑群 · 拖拽旋转视角 · 滚轮缩放</p>
+                    </div>
+                </div>
+
+                <!-- 功能控制按钮组 -->
+                <div class="flex items-center gap-2 flex-wrap">
+                    <!-- 返回朝鲜全境地图按钮（进入具体城市后显示） -->
+                    <button id="btn-back-map" class="hidden btn-gold-glow glass-panel px-3 py-2 rounded-xl text-xs sm:text-sm font-bold flex items-center gap-1.5 text-[#F5C342] bg-[#ED1C27]/40 border-[#F5C342] cursor-pointer">
+                        <span>🗺️</span>
+                        <span>返回朝鲜全图</span>
+                    </button>
+
+                    <!-- 导入自定义 GLB 模型按钮 -->
+                    <button id="btn-import-glb" title="导入本地高精度 .glb / .gltf 模型" class="btn-gold-glow glass-panel px-3 py-2 rounded-xl text-xs sm:text-sm font-medium flex items-center gap-1.5 text-emerald-300 border-emerald-400/40 cursor-pointer">
+                        <span>🧊</span>
+                        <span class="hidden sm:inline">导入 .GLB 模型</span>
+                        <span class="sm:hidden">导入3D</span>
+                    </button>
+
+                    <!-- 恢复默认平壤城市模型按钮（仅在导入外部模型后显示） -->
+                    <button id="btn-restore-city" class="hidden btn-gold-glow glass-panel px-3 py-2 rounded-xl text-xs sm:text-sm font-medium flex items-center gap-1.5 text-amber-300 border-amber-400/50 cursor-pointer">
+                        <span>🏙️</span>
+                        <span>恢复平壤城</span>
+                    </button>
+
+                    <!-- 昼夜切换 -->
+                    <button id="btn-day-night" class="btn-gold-glow glass-panel px-3 py-2 rounded-xl text-xs sm:text-sm font-medium flex items-center gap-1.5 text-white cursor-pointer">
+                        <span id="icon-day-night">🌙</span>
+                        <span id="text-day-night">璀璨夜景</span>
+                    </button>
+
+                    <!-- 自动巡游 -->
+                    <button id="btn-tour" class="btn-gold-glow glass-panel px-3 py-2 rounded-xl text-xs sm:text-sm font-medium flex items-center gap-1.5 text-white cursor-pointer">
+                        <span>🚁</span>
+                        <span id="text-tour">自动巡游</span>
+                    </button>
+
+                    <!-- 文化画卷按钮 -->
+                    <button id="btn-culture" class="btn-gold-glow glass-panel px-3 py-2 rounded-xl text-xs sm:text-sm font-medium flex items-center gap-1.5 text-[#F5C342] border-[#F5C342]/45 cursor-pointer">
+                        <span>📜</span>
+                        <span>文化画卷</span>
+                    </button>
+
+                    <!-- 重置全景 -->
+                    <button id="btn-reset" title="重置俯瞰视角" class="btn-gold-glow glass-panel p-2 rounded-xl text-xs sm:text-sm text-slate-200 cursor-pointer">
+                        <svg class="w-4 h-4 sm:w-5 sm:h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 8V4m0 0h4M4 4l5 5m11-1V4m0 0h-4m4 0l-5 5M4 16v4m0 0h4m-4 0l5-5m11 5l-5-5m5 5v-4m0 4h-4"/>
+                        </svg>
+                    </button>
+                </div>
+            </div>
+        </header>
+
+        <!-- 中间区域：右侧地标详细档案卡片 -->
+        <main class="relative flex-1 w-full overflow-hidden flex items-center justify-end px-3 md:px-6 pointer-events-none">
+            
+            <aside id="landmark-card" class="slide-panel slide-hidden-right pointer-events-auto w-full sm:w-96 max-h-[72vh] glass-panel rounded-2xl overflow-hidden flex flex-col border-t-4 border-t-[#ED1C27]">
+                <div class="p-4 sm:p-5 overflow-y-auto custom-scroll">
+                    <div class="flex items-start justify-between gap-2 mb-3">
+                        <div>
+                            <span id="card-badge" class="inline-block text-[11px] font-semibold px-2.5 py-0.5 rounded-full bg-[#024FA2] text-white border border-blue-300/30 mb-1.5">平壤核心地标</span>
+                            <h2 id="card-title" class="font-serif-title text-xl sm:text-2xl font-bold text-[#F5C342]">主体思想塔</h2>
+                            <p id="card-subtitle" class="text-xs text-slate-300 mt-0.5">Juche Tower · 建于 1982 年</p>
+                        </div>
+                        <button id="btn-close-card" class="w-8 h-8 rounded-full bg-white/10 hover:bg-[#ED1C27] flex items-center justify-center text-white transition cursor-pointer shrink-0">
+                            ✕
+                        </button>
+                    </div>
+
+                    <!-- 建筑数据指标栏 -->
+                    <div class="grid grid-cols-3 gap-2 my-3 p-2.5 rounded-xl bg-black/35 border border-white/10 text-center">
+                        <div>
+                            <div class="text-[10px] text-slate-400">建筑高度</div>
+                            <div id="card-stat-1" class="text-sm font-bold text-white mt-0.5">170 米</div>
+                        </div>
+                        <div class="border-x border-white/10">
+                            <div class="text-[10px] text-slate-400">竣工年份</div>
+                            <div id="card-stat-2" class="text-sm font-bold text-[#F5C342] mt-0.5">1982 年</div>
+                        </div>
+                        <div>
+                            <div class="text-[10px] text-slate-400">材质工艺</div>
+                            <div id="card-stat-3" class="text-xs font-bold text-blue-300 mt-0.5">花岗岩砌筑</div>
+                        </div>
+                    </div>
+
+                    <!-- 建筑描述 -->
+                    <p id="card-desc" class="text-xs sm:text-sm text-slate-200 leading-relaxed mb-4">
+                        屹立于平壤大同江东岸，塔身由25,550块花岗岩砌成，象征着70年（365×70）的岁月。塔顶高20米的红色火炬在夜晚熊熊燃烧，照亮整个大同江水面。
+                    </p>
+
+                    <!-- 建筑与 PBR 纹理细节亮点 -->
+                    <div class="space-y-2 mb-4">
+                        <div class="text-xs font-semibold text-[#F5C342] flex items-center gap-1.5">
+                            <span>✦</span> <span>建筑结构与贴图细节</span>
+                        </div>
+                        <ul id="card-highlights" class="text-xs text-slate-300 space-y-1.5 pl-4 list-disc">
+                            <li>塔身采用 1024px 高清花岗岩砌块与凹凸接缝法线贴图</li>
+                            <li>塔前矗立着工农知识分子三人群像青铜金属雕塑</li>
+                            <li>塔顶半透明发光火炬配合动态火焰粒子与点光源</li>
+                        </ul>
+                    </div>
+
+                    <!-- 上一个/下一个地标切换按钮 -->
+                    <div class="flex items-center justify-between gap-2 pt-3 border-t border-white/10">
+                        <button id="btn-prev-landmark" class="flex-1 py-2 px-3 rounded-xl bg-white/10 hover:bg-white/20 text-xs font-medium text-white transition cursor-pointer">
+                            ← 上一地标
+                        </button>
+                        <button id="btn-next-landmark" class="flex-1 py-2 px-3 rounded-xl bg-[#ED1C27]/85 hover:bg-[#ED1C27] text-xs font-medium text-white transition cursor-pointer">
+                            下一地标 →
+                        </button>
+                    </div>
+                </div>
+            </aside>
+        </main>
+
+        <!-- 底部城市/地标快速导航栏 -->
+        <footer id="bottom-nav-bar" class="pointer-events-auto w-full px-2 pb-2 md:px-6 md:pb-4 flex flex-col items-center">
+            <!-- 模式 A：朝鲜全境主要城市切换栏 -->
+            <div id="city-selector-bar" class="glass-panel rounded-2xl px-3 py-2 max-w-full overflow-x-auto custom-scroll flex items-center gap-2">
+                <span class="text-[11px] font-bold text-[#F5C342] px-2 shrink-0 hidden sm:inline">选择城市：</span>
+                <button data-city="pyongyang" class="city-nav-btn btn-gold-glow px-3 py-1.5 rounded-xl text-xs font-medium bg-white/5 border border-white/10 text-white shrink-0 cursor-pointer">
+                    🏛️ 平壤市 (首都)
+                </button>
+                <button data-city="kaesong" class="city-nav-btn btn-gold-glow px-3 py-1.5 rounded-xl text-xs font-medium bg-white/5 border border-white/10 text-white shrink-0 cursor-pointer">
+                    🏯 开城市
+                </button>
+                <button data-city="nampo" class="city-nav-btn btn-gold-glow px-3 py-1.5 rounded-xl text-xs font-medium bg-white/5 border border-white/10 text-white shrink-0 cursor-pointer">
+                    🌊 南浦市
+                </button>
+                <button data-city="wonsan" class="city-nav-btn btn-gold-glow px-3 py-1.5 rounded-xl text-xs font-medium bg-white/5 border border-white/10 text-white shrink-0 cursor-pointer">
+                    🏖️ 元山市
+                </button>
+                <button data-city="hamhung" class="city-nav-btn btn-gold-glow px-3 py-1.5 rounded-xl text-xs font-medium bg-white/5 border border-white/10 text-white shrink-0 cursor-pointer">
+                    🏭 咸兴市
+                </button>
+                <button data-city="chongjin" class="city-nav-btn btn-gold-glow px-3 py-1.5 rounded-xl text-xs font-medium bg-white/5 border border-white/10 text-white shrink-0 cursor-pointer">
+                    ⚓ 清津市
+                </button>
+                <button data-city="sinuiju" class="city-nav-btn btn-gold-glow px-3 py-1.5 rounded-xl text-xs font-medium bg-white/5 border border-white/10 text-white shrink-0 cursor-pointer">
+                    🌉 新义州市
+                </button>
+                <button data-city="samjiyon" class="city-nav-btn btn-gold-glow px-3 py-1.5 rounded-xl text-xs font-medium bg-white/5 border border-white/10 text-white shrink-0 cursor-pointer">
+                    🏔️ 三池渊·白头山
+                </button>
+            </div>
+
+            <!-- 模式 B：当前城市内部地标导览栏（进入城市后动态填充） -->
+            <div id="landmark-selector-bar" class="hidden glass-panel rounded-2xl px-3 py-2 max-w-full overflow-x-auto custom-scroll flex items-center gap-2">
+            </div>
+        </footer>
+    </div>
+
+    <!-- 朝鲜文化与历史画卷抽屉模态框 -->
+    <div id="culture-drawer" class="slide-panel slide-hidden-bottom fixed inset-x-0 bottom-0 z-30 max-h-[82vh] md:inset-x-8 md:bottom-6 md:rounded-3xl glass-panel border-t-4 border-t-[#F5C342] flex flex-col overflow-hidden">
+        <div class="px-5 py-4 border-b border-white/15 flex items-center justify-between bg-gradient-to-r from-[#024FA2]/55 via-[#ED1C27]/45 to-[#024FA2]/55">
+            <div class="flex items-center gap-3">
+                <span class="text-2xl">🇰🇵</span>
+                <div>
+                    <h2 class="font-serif-title text-lg sm:text-xl font-bold text-white">朝鲜文化与历史画卷</h2>
+                    <p class="text-xs text-slate-300">探索锦绣江山的地理风貌、平壤建筑美学与传统人文瑰宝</p>
+                </div>
+            </div>
+            <button id="btn-close-culture" class="w-9 h-9 rounded-full bg-white/10 hover:bg-[#ED1C27] flex items-center justify-center text-white transition cursor-pointer">
+                ✕
+            </button>
+        </div>
+
+        <!-- 数字指标统计条 -->
+        <div class="grid grid-cols-2 md:grid-cols-4 gap-3 px-5 py-3.5 bg-black/35 border-b border-white/10">
+            <div class="text-center p-2 rounded-xl bg-white/5">
+                <div class="text-xs text-slate-400">国土面积 (平方公里)</div>
+                <div class="font-serif-title text-xl sm:text-2xl font-bold text-[#F5C342] counter-num" data-target="120540">0</div>
+            </div>
+            <div class="text-center p-2 rounded-xl bg-white/5">
+                <div class="text-xs text-slate-400">白头山主峰海拔 (米)</div>
+                <div class="font-serif-title text-xl sm:text-2xl font-bold text-white counter-num" data-target="2744">0</div>
+            </div>
+            <div class="text-center p-2 rounded-xl bg-white/5">
+                <div class="text-xs text-slate-400">大同江全长 (公里)</div>
+                <div class="font-serif-title text-xl sm:text-2xl font-bold text-blue-300 counter-num" data-target="439">0</div>
+            </div>
+            <div class="text-center p-2 rounded-xl bg-white/5">
+                <div class="text-xs text-slate-400">五一体育场容纳 (万人)</div>
+                <div class="font-serif-title text-xl sm:text-2xl font-bold text-[#ED1C27] counter-num" data-target="15">0</div>
+            </div>
+        </div>
+
+        <!-- 标签页切换导航 -->
+        <div class="flex gap-2 px-5 pt-3 border-b border-white/10 overflow-x-auto custom-scroll shrink-0">
+            <button class="culture-tab active px-4 py-2 text-xs sm:text-sm font-semibold rounded-t-xl border-b-2 border-[#F5C342] text-[#F5C342] bg-white/10 cursor-pointer shrink-0" data-tab="geography">
+                🏔️ 地理与锦绣江山
+            </button>
+            <button class="culture-tab px-4 py-2 text-xs sm:text-sm font-semibold rounded-t-xl border-b-2 border-transparent text-slate-300 hover:text-white cursor-pointer shrink-0" data-tab="architecture">
+                🏛️ 平壤现代建筑艺术
+            </button>
+            <button class="culture-tab px-4 py-2 text-xs sm:text-sm font-semibold rounded-t-xl border-b-2 border-transparent text-slate-300 hover:text-white cursor-pointer shrink-0" data-tab="tradition">
+                🎭 传统文化与饮食瑰宝
+            </button>
+        </div>
+
+        <!-- 标签页内容区域 -->
+        <div class="p-5 overflow-y-auto custom-scroll flex-1">
+            <div id="tab-geography" class="culture-tab-content grid grid-cols-1 md:grid-cols-3 gap-4">
+                <div class="p-4 rounded-2xl bg-white/5 border border-white/10 hover:border-[#F5C342]/40 transition">
+                    <div class="text-2xl mb-2">🌋</div>
+                    <h3 class="font-serif-title text-base font-bold text-[#F5C342] mb-1.5">白头山与天池</h3>
+                    <p class="text-xs text-slate-300 leading-relaxed">
+                        朝鲜半岛最高峰，海拔2,744米，山顶天池碧波荡漾，四季风光壮丽，被誉为朝鲜民族精神的象征与圣山。
+                    </p>
+                </div>
+                <div class="p-4 rounded-2xl bg-white/5 border border-white/10 hover:border-[#F5C342]/40 transition">
+                    <div class="text-2xl mb-2">🌊</div>
+                    <h3 class="font-serif-title text-base font-bold text-[#F5C342] mb-1.5">大同江母亲河</h3>
+                    <p class="text-xs text-slate-300 leading-relaxed">
+                        穿平壤市中心而过，江水清澈宽阔。两岸分布着主体思想塔、金日成广场、绫罗岛与清流馆，构成了平壤最核心的城市轴线。
+                    </p>
+                </div>
+                <div class="p-4 rounded-2xl bg-white/5 border border-white/10 hover:border-[#F5C342]/40 transition">
+                    <div class="text-2xl mb-2">⛰️</div>
+                    <h3 class="font-serif-title text-base font-bold text-[#F5C342] mb-1.5">金刚山与妙香山</h3>
+                    <p class="text-xs text-slate-300 leading-relaxed">
+                        金刚山以一万二千峰的奇岩怪石与飞瀑闻名；妙香山则林木葱郁、古刹幽深，保存着普贤寺等珍贵历史文化遗产。
+                    </p>
+                </div>
+            </div>
+
+            <div id="tab-architecture" class="culture-tab-content hidden grid grid-cols-1 md:grid-cols-3 gap-4">
+                <div class="p-4 rounded-2xl bg-white/5 border border-white/10 hover:border-[#F5C342]/40 transition">
+                    <div class="text-2xl mb-2">📐</div>
+                    <h3 class="font-serif-title text-base font-bold text-[#F5C342] mb-1.5">宏大对称轴线美学</h3>
+                    <p class="text-xs text-slate-300 leading-relaxed">
+                        平壤城市规划讲究开阔的林荫大道与纪念碑式对称布局，色彩上采用柔和的粉彩、淡绿与乳白墙面，展现整齐庄重的都市风貌。
+                    </p>
+                </div>
+                <div class="p-4 rounded-2xl bg-white/5 border border-white/10 hover:border-[#F5C342]/40 transition">
+                    <div class="text-2xl mb-2">🚇</div>
+                    <h3 class="font-serif-title text-base font-bold text-[#F5C342] mb-1.5">平壤地下宫殿地铁</h3>
+                    <p class="text-xs text-slate-300 leading-relaxed">
+                        平均深度达百米，车站内部装饰着巨幅彩色马赛克壁画、大理石立柱与华丽吊灯，复兴站与荣光站堪称地下艺术画廊。
+                    </p>
+                </div>
+                <div class="p-4 rounded-2xl bg-white/5 border border-white/10 hover:border-[#F5C342]/40 transition">
+                    <div class="text-2xl mb-2">🌸</div>
+                    <h3 class="font-serif-title text-base font-bold text-[#F5C342] mb-1.5">降落伞仿生五一体育场</h3>
+                    <p class="text-xs text-slate-300 leading-relaxed">
+                        坐落于大同江绫罗岛，16个半圆形屋顶拱圈连成一体，宛如一朵盛开的木兰花或舒展的降落伞，荣获国际建筑设计大奖。
+                    </p>
+                </div>
+            </div>
+
+            <div id="tab-tradition" class="culture-tab-content hidden grid grid-cols-1 md:grid-cols-3 gap-4">
+                <div class="p-4 rounded-2xl bg-white/5 border border-white/10 hover:border-[#F5C342]/40 transition">
+                    <div class="text-2xl mb-2">🎶</div>
+                    <h3 class="font-serif-title text-base font-bold text-[#F5C342] mb-1.5">《阿里郎》大型团体操</h3>
+                    <p class="text-xs text-slate-300 leading-relaxed">
+                        融合舞蹈、体操、杂技与数万人翻牌背景台的史诗级艺术表演，被列入吉尼斯世界纪录，展现惊人的团队协作与艺术感染力。
+                    </p>
+                </div>
+                <div class="p-4 rounded-2xl bg-white/5 border border-white/10 hover:border-[#F5C342]/40 transition">
+                    <div class="text-2xl mb-2">🍜</div>
+                    <h3 class="font-serif-title text-base font-bold text-[#F5C342] mb-1.5">平壤冷面与传统美食</h3>
+                    <p class="text-xs text-slate-300 leading-relaxed">
+                        玉流馆平壤冷面以荞麦面配清凉牛肉汤、梨片与泡菜闻名，2022年朝鲜冷面习俗正式列入联合国教科文组织非物质文化遗产。
+                    </p>
+                </div>
+                <div class="p-4 rounded-2xl bg-white/5 border border-white/10 hover:border-[#F5C342]/40 transition">
+                    <div class="text-2xl mb-2">👘</div>
+                    <h3 class="font-serif-title text-base font-bold text-[#F5C342] mb-1.5">朝鲜民族服饰 (Chosŏn-ot)</h3>
+                    <p class="text-xs text-slate-300 leading-relaxed">
+                        以短上衣（赤古里）搭配高腰长裙（裙子）为特色，线条优雅飘逸、色彩明快，在节日庆典与演出中展现浓郁的东方韵味。
+                    </p>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <script>
+        /**
+         * ============================================================================
+         * 平壤之光 · 高清 PBR 物理材质贴图引擎 & 3D 场景控制器
+         * ============================================================================
+         */
+        let scene, camera, renderer;
+        let isNight = true;
+        let isAutoTour = false;
+        let tourIndex = 0;
+        let tourTimer = 0;
+        let activeLandmarkId = null;
+
+        // 相机轨道控制参数
+        let camTheta = 0.25;
+        let camPhi = 0.88;
+        let camRadius = 185;
+        let targetLookAt = new THREE.Vector3(0, 6, 0);
+        let desiredLookAt = new THREE.Vector3(0, 6, 0);
+        let desiredRadius = 185;
+        let desiredTheta = 0.25;
+        let desiredPhi = 0.88;
+        let isAnimatingCamera = false;
+
+        let isDragging = false;
+        let prevMouse = { x: 0, y: 0 };
+
+        // 视图模式: 'country' (朝鲜全境地图) | 'city' (具体城市3D建筑场景) | 'glb' (外部GLB模型)
+        let viewMode = 'country';
+        let currentCityId = null;
+        let sharedTextures = null;
+
+        // 场景对象组
+        const countryMapGroup = new THREE.Group();
+        const citySceneGroup = new THREE.Group();
+        const importedModelGroup = new THREE.Group();
+
+        const cityAnchors = {};
+        const cityBeaconMeshes = [];
+        const landmarkAnchors = {};
+        const interactiveMeshes = [];
+        let activeCityLandmarks = {};
+        let activeLandmarkOrder = [];
+
+        const dynamicObjects = {
+            torchFlame: null,
+            torchLight: null,
+            fountainParticles: [],
+            ryugyongEmissive: null,
+            fireworks: [],
+            riverMesh: null,
+            stars: null,
+            ambientLight: null,
+            dirLight: null,
+            hemiLight: null
+        };
+
+        // 朝鲜全境八大核心城市资料与地理位置坐标（基于朝鲜半岛真实地理方位映射）
+        const CITIES_DATA = {
+            pyongyang: {
+                id: 'pyongyang',
+                name: '平壤市',
+                enName: 'Pyongyang · 朝鲜首都',
+                region: '大同江下游平原',
+                mapPos: new THREE.Vector3(-24, 3.2, 22),
+                summary: '朝鲜民主主义人民共和国首都，政治、经济与文化中心，大同江穿城而过，拥有主体思想塔、柳京饭店、平壤凯旋门与五一体育场等宏伟地标。',
+                landmarks: {
+                    juche: {
+                        id: 'juche',
+                        name: '主体思想塔',
+                        subtitle: 'Juche Tower · 平壤大同江东岸',
+                        badge: '平壤核心地标',
+                        stat1: '170 米',
+                        stat2: '1982 年',
+                        stat3: '花岗岩砌筑',
+                        desc: '屹立于平壤大同江东岸，塔身由25,550块花岗岩砌成，塔顶高20米的红色火炬在夜晚熊熊燃烧，照亮整个大同江水面。',
+                        highlights: [
+                            '塔身采用 1024px 高清花岗岩砌块与凹凸接缝法线贴图',
+                            '塔前矗立着工农知识分子三人群像青铜金属雕塑',
+                            '江面双翼大型喷泉水柱随灯光变幻高度达百余米'
+                        ],
+                        camPos: { theta: 0.35, phi: 1.12, radius: 72 },
+                        lookAt: new THREE.Vector3(24, 26, -10)
+                    },
+                    ryugyong: {
+                        id: 'ryugyong',
+                        name: '柳京饭店',
+                        subtitle: 'Ryugyong Hotel · 105 层摩天大楼',
+                        badge: '平壤天际线之巅',
+                        stat1: '330 米',
+                        stat2: '105 层',
+                        stat3: '蓝镜玻璃幕墙',
+                        desc: '造型宛如一座宏伟的金字塔，三翼呈75度角向中心汇合，外立面覆盖反光蓝色玻璃幕墙，夜幕降临时化身巨型 LED 灯光艺术屏。',
+                        highlights: [
+                            '采用高金属度蓝色玻璃幕墙与夜间 LED 动态光带贴图',
+                            '三翼棱线及顶冠配备航空障碍信标',
+                            '可从平壤市中心几乎任何角度仰望到的标志性轮廓'
+                        ],
+                        camPos: { theta: -0.65, phi: 1.05, radius: 95 },
+                        lookAt: new THREE.Vector3(-42, 42, -32)
+                    },
+                    arch: {
+                        id: 'arch',
+                        name: '平壤凯旋门',
+                        subtitle: 'Arch of Triumph · 牡丹峰脚下',
+                        badge: '纪念碑建筑',
+                        stat1: '60 米',
+                        stat2: '1982 年',
+                        stat3: '白色花岗岩',
+                        desc: '坐落于平壤牡丹峰山脚下，由10,500多块精雕细琢的白色花岗岩砌成，高度超越巴黎凯旋门，三层飞檐庄严肃穆。',
+                        highlights: [
+                            '三层传统朝鲜式飞檐屋顶搭配精细汉白玉石材纹理',
+                            '四根巨型立柱雕刻金达莱花纹与纪年浮雕',
+                            '中央拱券高27米，贯穿平壤南北主干大道'
+                        ],
+                        camPos: { theta: 0.95, phi: 1.18, radius: 64 },
+                        lookAt: new THREE.Vector3(-34, 15, 34)
+                    },
+                    chollima: {
+                        id: 'chollima',
+                        name: '千里马铜像',
+                        subtitle: 'Chollima Statue · 万寿台山岗',
+                        badge: '奋进精神象征',
+                        stat1: '46 米',
+                        stat2: '1961 年',
+                        stat3: '铸造青铜',
+                        desc: '矗立于万寿台山岗之上，带双翼的骏马腾空跃起，象征着朝鲜人民以日行千里的气概建设家园的昂扬精神。',
+                        highlights: [
+                            '采用高光泽古青铜金属与铜绿做旧贴图',
+                            '花岗岩基座高32米，与14米展翼骏马形成仰视张力',
+                            '周围环绕万寿台苍翠松柏与纪念广场石阶'
+                        ],
+                        camPos: { theta: -0.15, phi: 1.15, radius: 58 },
+                        lookAt: new THREE.Vector3(-6, 16, 38)
+                    },
+                    mayday: {
+                        id: 'mayday',
+                        name: '绫罗岛五一体育场',
+                        subtitle: 'Rungrado 1st of May Stadium · 绫罗岛',
+                        badge: '世界级体育殿堂',
+                        stat1: '15 万席',
+                        stat2: '1989 年',
+                        stat3: '悬索拱壳结构',
+                        desc: '坐落于大同江江心绫罗岛，16个白色半圆形屋顶拱圈相连，宛如一朵盛开在江面上的洁白木兰花或舒展的降落伞。',
+                        highlights: [
+                            '16瓣放射状白色张拉膜拱顶与高清晰绿色足球场草坪贴图',
+                            '内置标准红色塑胶田径跑道与绿茵草皮',
+                            '大型团体操《阿里郎》与国际体育赛事举办地'
+                        ],
+                        camPos: { theta: 0.65, phi: 0.92, radius: 85 },
+                        lookAt: new THREE.Vector3(36, 10, 34)
+                    }
+                }
+            },
+            kaesong: {
+                id: 'kaesong',
+                name: '开城市',
+                enName: 'Kaesong · 高丽古都',
+                region: '朝鲜半岛中西部·松岳山南麓',
+                mapPos: new THREE.Vector3(-14, 3.2, 48),
+                summary: '高丽王朝（918-1392）古都，保存着众多世界文化遗产古迹，盛产享誉世界的高丽人参，城市保留着成片的传统韩屋建筑群。',
+                landmarks: {
+                    koryo_museum: {
+                        id: 'koryo_museum',
+                        name: '高丽成均馆博物馆',
+                        subtitle: 'Koryo Museum · 世界文化遗产',
+                        badge: '高丽古都瑰宝',
+                        stat1: '1089 年',
+                        stat2: '20 余栋殿阁',
+                        stat3: '青瓦木构古建',
+                        desc: '前身为高丽王朝最高学府成均馆，院内古木参天，大成殿、明伦堂等木结构青瓦殿阁对称分布，珍藏大量高丽青瓷与印刷活字文物。',
+                        highlights: [
+                            '传统朝鲜歇山顶青瓦屋面与朱红立柱彩绘',
+                            '三重院落中轴对称布局与千年银杏古树',
+                            '2013年列入联合国教科文组织世界文化遗产名录'
+                        ],
+                        camPos: { theta: 0.45, phi: 1.08, radius: 68 },
+                        lookAt: new THREE.Vector3(-18, 12, -8)
+                    },
+                    namdaemun: {
+                        id: 'namdaemun',
+                        name: '开城南大门',
+                        subtitle: 'Kaesong Namdaemun · 古城正门',
+                        badge: '国宝级城门',
+                        stat1: '1391 年',
+                        stat2: '花岗岩拱基',
+                        stat3: '重檐歇山顶',
+                        desc: '开城内城正南门，底部由巨型花岗岩条石砌成半圆形拱门，上方建有宏伟的双层木结构城楼，悬挂高丽时代铸造的演福寺大钟。',
+                        highlights: [
+                            '厚重花岗岩城台与精细斗拱飞檐结构',
+                            '城门周边环绕开城传统青瓦民居群落',
+                            '见证高丽古都千年城防历史格局'
+                        ],
+                        camPos: { theta: -0.5, phi: 1.12, radius: 62 },
+                        lookAt: new THREE.Vector3(22, 14, 15)
+                    },
+                    sonjuk_bridge: {
+                        id: 'sonjuk_bridge',
+                        name: '善竹桥与碑阁',
+                        subtitle: 'Sonjuk Bridge · 历史石桥',
+                        badge: '世界遗产组成',
+                        stat1: '1216 年',
+                        stat2: '花岗岩石梁',
+                        stat3: '双碑亭保护',
+                        desc: '横跨开城小溪的古老花岗岩石桥，桥旁建有两座重檐四角碑阁，内立记录高丽忠臣郑梦周生平的石碑，溪水潺潺，松柏掩映。',
+                        highlights: [
+                            '古朴花岗岩石板桥面与石栏杆雕刻',
+                            '双座传统四角攒尖顶碑亭建筑',
+                            '清澈溪流穿城而过，两岸垂柳依依'
+                        ],
+                        camPos: { theta: 0.85, phi: 1.15, radius: 54 },
+                        lookAt: new THREE.Vector3(0, 8, -28)
+                    }
+                }
+            },
+            nampo: {
+                id: 'nampo',
+                name: '南浦市',
+                enName: 'Nampo · 西海门户港城',
+                region: '大同江入海口·黄海之滨',
+                mapPos: new THREE.Vector3(-34, 3.0, 28),
+                summary: '朝鲜西部重要港口与工业城市，扼守大同江入海口，以横跨8公里海面的世界级水利工程“西海水闸”闻名于世。',
+                landmarks: {
+                    west_sea_barrage: {
+                        id: 'west_sea_barrage',
+                        name: '西海水闸大坝',
+                        subtitle: 'West Sea Barrage · 8公里跨海大坝',
+                        badge: '世纪水利奇观',
+                        stat1: '8,000 米',
+                        stat2: '1986 年',
+                        stat3: '36 孔泄洪闸',
+                        desc: '横截大同江入海口的宏伟跨海大坝，将黄海咸水与大同江淡水分隔，拥有三座大型船闸、36个泄洪闸门以及铁路公路两用跨海大桥。',
+                        highlights: [
+                            '多跨连续泄洪闸墩与船闸通航塔楼集群',
+                            '两侧呈现黄海深蓝海水与大同江碧绿淡水双色奇观',
+                            '大坝中央矗立海鸥展翅造型纪念塔'
+                        ],
+                        camPos: { theta: 0.42, phi: 1.04, radius: 86 },
+                        lookAt: new THREE.Vector3(0, 12, 0)
+                    },
+                    nampo_port: {
+                        id: 'nampo_port',
+                        name: '南浦港集装箱码头',
+                        subtitle: 'Nampo International Port · 现代海港',
+                        badge: '西海岸枢纽港',
+                        stat1: '万吨级泊位',
+                        stat2: '现代化龙门吊',
+                        stat3: '海运贸易中心',
+                        desc: '平壤通往海洋的直接海上门户，配备大型岸边集装箱起重机、现代化仓储中心与防波堤灯塔，往来货轮穿梭不息。',
+                        highlights: [
+                            '高耸的红白相间岸桥起重机阵列',
+                            '彩色集装箱堆场与远洋货轮三维模型',
+                            '港口防波堤指引灯塔全天候闪烁'
+                        ],
+                        camPos: { theta: -0.65, phi: 1.12, radius: 70 },
+                        lookAt: new THREE.Vector3(-28, 12, 24)
+                    }
+                }
+            },
+            wonsan: {
+                id: 'wonsan',
+                name: '元山市',
+                enName: 'Wonsan · 东海明珠海滨城',
+                region: '江原道·东朝鲜湾永兴湾',
+                mapPos: new THREE.Vector3(4, 3.2, 18),
+                summary: '朝鲜东海岸著名的港口与海滨旅游胜地，拥有绵延数公里的明沙十里白沙滩、葛麻海岸旅游区与松涛园国际少年团夏令营。',
+                landmarks: {
+                    kalma_resort: {
+                        id: 'kalma_resort',
+                        name: '元山葛麻海岸旅游区',
+                        subtitle: 'Wonsan-Kalma Coastal Tourist Area',
+                        badge: '东海海滨度假带',
+                        stat1: '4.5 公里海岸',
+                        stat2: '数十栋海景酒店',
+                        stat3: '明沙十里白滩',
+                        desc: '沿明沙十里金色沙滩依次排开的现代化海滨酒店群，建筑色彩明快、造型流线优雅，面朝蔚蓝的东朝鲜湾与松林绿带。',
+                        highlights: [
+                            '错落有致的现代弧形海景高层酒店建筑群',
+                            '金色细腻沙滩、碧蓝海浪与沿海松树林带',
+                            '夜晚海滨长廊与酒店外立面灯光璀璨'
+                        ],
+                        camPos: { theta: 0.55, phi: 1.06, radius: 82 },
+                        lookAt: new THREE.Vector3(14, 16, -6)
+                    },
+                    songdowon: {
+                        id: 'songdowon',
+                        name: '松涛园国际少年团夏令营',
+                        subtitle: 'Songdowon International Children’s Camp',
+                        badge: '童话海滨建筑群',
+                        stat1: '海滨生态园',
+                        stat2: '水族馆与水上乐园',
+                        stat3: '帆船造型主楼',
+                        desc: '坐落于元山松林与海滩之间，主建筑群如扬帆起航的白色风帆，配有室内游泳馆、海洋水族馆与海滨栈桥。',
+                        highlights: [
+                            '极具海洋风情的帆船形主楼与穹顶建筑',
+                            '滨海栈桥延伸至碧蓝海面',
+                            '周围环绕苍翠赤松林与休闲广场'
+                        ],
+                        camPos: { theta: -0.45, phi: 1.12, radius: 66 },
+                        lookAt: new THREE.Vector3(-22, 12, 18)
+                    }
+                }
+            },
+            hamhung: {
+                id: 'hamhung',
+                name: '咸兴市',
+                enName: 'Hamhung · 东海岸工业与历史名城',
+                region: '咸镜南道·城川江畔',
+                mapPos: new THREE.Vector3(12, 3.4, -4),
+                summary: '朝鲜第二大城市与重要化学工业基地，城川江穿城而过，既有恢弘的咸兴大剧院，也保存着朝鲜王朝太祖李成桂曾居住的咸兴本宫。',
+                landmarks: {
+                    hamhung_theatre: {
+                        id: 'hamhung_theatre',
+                        name: '咸兴大剧院',
+                        subtitle: 'Hamhung Grand Theatre · 文化艺术殿堂',
+                        badge: '大型演艺建筑',
+                        stat1: '2,500 座席',
+                        stat2: '1984 年',
+                        stat3: '朝鲜式屋顶殿堂',
+                        desc: '朝鲜规模最大的剧院之一，融合传统朝鲜式重檐屋顶与现代大型石材柱廊立面，广场喷泉与雕塑相映成趣。',
+                        highlights: [
+                            '宏伟的汉白玉柱廊与朝鲜传统多层次大屋顶',
+                            '剧院前宽阔的对称音乐喷泉广场',
+                            '咸镜南道文化艺术演出核心地标'
+                        ],
+                        camPos: { theta: 0.42, phi: 1.1, radius: 74 },
+                        lookAt: new THREE.Vector3(-12, 15, -6)
+                    },
+                    hamhung_bonkung: {
+                        id: 'hamhung_bonkung',
+                        name: '咸兴本宫古建筑群',
+                        subtitle: 'Hamhung Royal Villa · 历史遗迹',
+                        badge: '古建筑瑰宝',
+                        stat1: '14 世纪建',
+                        stat2: '九间殿与丰沛楼',
+                        stat3: '传统木构斗拱',
+                        desc: '古老的宫殿式木结构建筑群，青瓦飞檐、红柱彩画，庭院内植有数百年树龄的古松与盘龙松，古韵悠然。',
+                        highlights: [
+                            '重檐青瓦正殿与长廊围合庭院布局',
+                            '朱红柱廊与精美丹青彩绘细节',
+                            '邻近清澈的城川江河畔绿地'
+                        ],
+                        camPos: { theta: -0.58, phi: 1.14, radius: 64 },
+                        lookAt: new THREE.Vector3(24, 11, 16)
+                    }
+                }
+            },
+            chongjin: {
+                id: 'chongjin',
+                name: '清津市',
+                enName: 'Chongjin · 北部钢铁与良港之城',
+                region: '咸镜北道·东海北部海岸',
+                mapPos: new THREE.Vector3(38, 3.6, -34),
+                summary: '朝鲜东北部最大城市与重要不冻港，背靠镜城湾群山，以金策钢铁联合企业与东海远洋渔业港口闻名。',
+                landmarks: {
+                    chongjin_port: {
+                        id: 'chongjin_port',
+                        name: '清津东港与海滨广场',
+                        subtitle: 'Chongjin East Port · 北部不冻港',
+                        badge: '东北亚海运枢纽',
+                        stat1: '深水不冻港',
+                        stat2: '远洋船队母港',
+                        stat3: '镜城湾海岸',
+                        desc: '依山傍海的深水良港，港湾内停泊着大型货轮与远洋渔船，沿岸建有海洋纪念塔、海滨公园与现代化码头设施。',
+                        highlights: [
+                            '环抱式海湾防波堤与港口航标灯塔',
+                            '岸边大型门座式起重机与钢铁工业高炉远景',
+                            '背靠苍翠北关群山，海天一色'
+                        ],
+                        camPos: { theta: 0.48, phi: 1.08, radius: 78 },
+                        lookAt: new THREE.Vector3(0, 14, 0)
+                    }
+                }
+            },
+            sinuiju: {
+                id: 'sinuiju',
+                name: '新义州市',
+                enName: 'Sinuiju · 鸭绿江畔边境门户',
+                region: '平安北道·鸭绿江下游',
+                mapPos: new THREE.Vector3(-44, 3.2, -6),
+                summary: '坐落于鸭绿江入海口南岸，与辽宁丹东隔江相望，是朝鲜西北部最重要的边境商贸与轻工业中心。',
+                landmarks: {
+                    yalu_bridge: {
+                        id: 'yalu_bridge',
+                        name: '鸭绿江中朝友谊桥与江畔新城',
+                        subtitle: 'Sino-Korean Friendship Bridge · 鸭绿江',
+                        badge: '跨国钢铁大桥',
+                        stat1: '946 米全长',
+                        stat2: '公铁两用桥',
+                        stat3: '鸭绿江岸线',
+                        desc: '钢铁桁架结构跨江大桥横卧在宽阔的鸭绿江面上，新义州一侧江畔矗立着崭新的现代高层住宅群与滨江林荫大道。',
+                        highlights: [
+                            '经典蓝色钢铁桁架拱桥跨江结构',
+                            '新义州滨江现代化高楼天际线',
+                            '鸭绿江游船与江心绿洲风光'
+                        ],
+                        camPos: { theta: 0.52, phi: 1.08, radius: 78 },
+                        lookAt: new THREE.Vector3(0, 14, 0)
+                    }
+                }
+            },
+            samjiyon: {
+                id: 'samjiyon',
+                name: '三池渊市 · 白头山',
+                enName: 'Samjiyon & Mt. Paektu · 圣山天池',
+                region: '两江道·白头山高原',
+                mapPos: new THREE.Vector3(16, 8.5, -46),
+                summary: '坐落于白头山（长白山）脚下的高山森林城市，兼具北欧木屋风情的现代化高山小镇与海拔2744米的白头山天池奇观。',
+                landmarks: {
+                    paektu_heaven_lake: {
+                        id: 'paektu_heaven_lake',
+                        name: '白头山天池与将军峰',
+                        subtitle: 'Mt. Paektu Heaven Lake · 海拔 2,744 米',
+                        badge: '朝鲜半岛最高峰',
+                        stat1: '2,744 米',
+                        stat2: '水深 384 米',
+                        stat3: '火山口湖奇观',
+                        desc: '白头山顶十六座奇峰环抱着碧蓝如镜的天池，峰顶常年积雪皑皑，设有高山缆车与气象观测站，气象万千。',
+                        highlights: [
+                            '雪峰环抱的深邃湛蓝火山口天池水面',
+                            '将军峰顶山脊观测台与高山索道缆车',
+                            '山脚下针叶林海与火山浮石地貌'
+                        ],
+                        camPos: { theta: 0.45, phi: 1.02, radius: 85 },
+                        lookAt: new THREE.Vector3(-12, 22, -10)
+                    },
+                    samjiyon_town: {
+                        id: 'samjiyon_town',
+                        name: '三池渊高山坡顶小镇建筑群',
+                        subtitle: 'Samjiyon Alpine City · 森林山城',
+                        badge: '高山特色建筑',
+                        stat1: '海拔 1,380 米',
+                        stat2: '陡坡红蓝屋顶',
+                        stat3: '针叶林海环绕',
+                        desc: '为适应白头山高原冬季丰沛降雪而设计的独特坡屋顶建筑群，红、蓝、绿三色陡坡屋顶掩映在白桦与落叶松林海之中，宛如童话世界。',
+                        highlights: [
+                            '高坡度彩色斜屋顶抗雪建筑群落',
+                            '三池渊湖畔纪念碑与白桦林带',
+                            '夜景暖黄色木屋灯光与皑皑白雪交辉'
+                        ],
+                        camPos: { theta: -0.52, phi: 1.12, radius: 66 },
+                        lookAt: new THREE.Vector3(24, 10, 22)
+                    }
+                }
+            }
+        };
+
+        const CITY_ORDER = ['pyongyang', 'kaesong', 'nampo', 'wonsan', 'hamhung', 'chongjin', 'sinuiju', 'samjiyon'];
+
+        // 显示轻量提示条
+        function showToast(msg) {
+            const banner = document.getElementById('toast-banner');
+            const text = document.getElementById('toast-text');
+            text.textContent = msg;
+            banner.classList.remove('opacity-0');
+            clearTimeout(window._toastTimer);
+            window._toastTimer = setTimeout(() => {
+                banner.classList.add('opacity-0');
+            }, 3200);
+        }
+
+        /**
+         * ============================================================================
+         * 高分辨率 (1024x1024) 程序化 PBR 纹理生成器
+         * ============================================================================
+         */
+        /* ===================== 写实 PBR 材质引擎 v2 ===================== */
+        let terrainHeightAt = () => 3.2;
+        const LZ = {};
+        const lazy = (k, f) => LZ[k] || (LZ[k] = f());
+        const clamp01 = (x) => Math.max(0, Math.min(1, x));
+        const sstep = (a, b, x) => { const t = clamp01((x - a) / (b - a)); return t * t * (3 - 2 * t); };
+        const hs = (a, b) => { const s = Math.sin(a * 127.1 + b * 311.7) * 43758.5453; return s - Math.floor(s); };
+        const N = (() => {
+            const p = [...Array(256).keys()]; let s = 7;
+            const rnd = () => (s = (s * 16807) % 2147483647) / 2147483647;
+            for (let i = 255; i > 0; i--) { const j = Math.floor(rnd() * (i + 1)); [p[i], p[j]] = [p[j], p[i]]; }
+            const P = new Uint8Array(512), G = new Float32Array(256);
+            for (let i = 0; i < 512; i++) P[i] = p[i & 255];
+            for (let i = 0; i < 256; i++) G[i] = rnd();
+            return (x, y, pu = 999, pv = pu) => {
+                const xi = Math.floor(x), yi = Math.floor(y), xf = x - xi, yf = y - yi;
+                const wx = (i) => pu >= 256 ? (i & 255) : ((i % pu) + pu) % pu;
+                const wy = (i) => pv >= 256 ? (i & 255) : ((i % pv) + pv) % pv;
+                const x0 = wx(xi), x1 = wx(xi + 1), y0 = wy(yi), y1 = wy(yi + 1);
+                const a = G[P[P[x0] + y0]], b = G[P[P[x1] + y0]], c = G[P[P[x0] + y1]], d = G[P[P[x1] + y1]];
+                const u = xf * xf * xf * (xf * (xf * 6 - 15) + 10), v = yf * yf * yf * (yf * (yf * 6 - 15) + 10);
+                const top = a + (b - a) * u;
+                return top + (c + (d - c) * u - top) * v;
+            };
+        })();
+        // 分形噪声（tile=1 时可无缝平铺）
+        const fb = (u, v, f, o = 4, tile = 1, off = 0) => {
+            let a = 0, amp = .5, sum = 0;
+            for (let i = 0; i < o; i++) { const fr = f * (1 << i); a += amp * N(u * fr + off, v * fr + off, tile ? fr : 999); sum += amp; amp *= .5; }
+            return a / sum;
+        };
+        const cvs = (S) => { const c = document.createElement('canvas'); c.width = c.height = S; return c; };
+        const mkT = (c) => { const t = new THREE.CanvasTexture(c); t.wrapS = t.wrapT = THREE.RepeatWrapping; t.anisotropy = renderer.capabilities.getMaxAnisotropy(); return t; };
+        const rep = (t, x, y) => { const c = t.clone(); c.needsUpdate = true; c.repeat.set(x, y); return c; };
+
+        // 一次烘焙：漫反射 + 法线(由高度场推导) + ORM(G=粗糙度,B=金属度) + 可选自发光
+        function bake(S, fn, ns = 20, emis = false) {
+            const mk = () => { const c = cvs(S), x = c.getContext('2d'); return { c, x, d: x.createImageData(S, S) }; };
+            const A = mk(), O = mk(), E = emis ? mk() : null, Nn = mk(), o = new Float32Array(9), H = new Float32Array(S * S);
+            for (let y = 0; y < S; y++) for (let x = 0; x < S; x++) {
+                o.fill(0); o[4] = .8;
+                fn(x / S, y / S, o);
+                const k = (y * S + x) * 4;
+                A.d.data[k] = o[0]; A.d.data[k + 1] = o[1]; A.d.data[k + 2] = o[2]; A.d.data[k + 3] = 255;
+                O.d.data[k] = 255; O.d.data[k + 1] = o[4] * 255; O.d.data[k + 2] = o[5] * 255; O.d.data[k + 3] = 255;
+                if (E) { E.d.data[k] = o[6]; E.d.data[k + 1] = o[7]; E.d.data[k + 2] = o[8]; E.d.data[k + 3] = 255; }
+                H[y * S + x] = o[3];
+            }
+            for (let y = 0; y < S; y++) for (let x = 0; x < S; x++) {
+                const l = H[y * S + (x + S - 1) % S], r = H[y * S + (x + 1) % S], u = H[((y + S - 1) % S) * S + x], d = H[((y + 1) % S) * S + x];
+                const nx = (l - r) * ns, ny = (d - u) * ns, il = 1 / Math.hypot(nx, ny, 1), k = (y * S + x) * 4;
+                Nn.d.data[k] = (nx * il * .5 + .5) * 255; Nn.d.data[k + 1] = (ny * il * .5 + .5) * 255; Nn.d.data[k + 2] = (il * .5 + .5) * 255; Nn.d.data[k + 3] = 255;
+            }
+            [A, O, E, Nn].forEach((m) => m && m.x.putImageData(m.d, 0, 0));
+            return { map: mkT(A.c), orm: mkT(O.c), nor: mkT(Nn.c), emi: E ? mkT(E.c) : null };
+        }
+
+        // 花岗岩砌块：错缝石块、矿物颗粒、水渍、缝隙污垢
+        const bakeStone = () => bake(1024, (u, v, o) => {
+            const row = Math.floor(v * 16), bx = u * 8 + (row & 1) * .5, col = Math.floor(bx), fx = bx - col, fy = v * 16 - row;
+            const e = Math.min(Math.min(fx, 1 - fx) * 128, Math.min(fy, 1 - fy) * 64);
+            const j = 1 - sstep(1.5, 6, e), m = fb(u, v, 8, 4), fine = N(u * 128, v * 128, 128);
+            const k = (.9 + .16 * hs(col % 8, row)) * (.86 + .28 * m);
+            let r = 212 * k, g = 208 * k, b = 198 * k;
+            const sp = N(u * 128 + 17, v * 128 + 5, 128);
+            if (sp > .74) { const t = (sp - .74) * 3; r -= 120 * t; g -= 120 * t; b -= 115 * t; }
+            else if (sp < .22) { const t = (.22 - sp) * 3; r += 18 * t; g -= 22 * t; b -= 28 * t; }
+            const st = sstep(.45, .8, N(u * 32, v * 4, 32, 4)) * (1 - fy * .6) * .38;
+            r *= 1 - st; g *= 1 - st; b *= 1 - st * .85;
+            const gr = j * .85 + (1 - sstep(0, 14, e)) * .25 * fb(u, v, 16, 2);
+            o[0] = r + (62 - r) * gr; o[1] = g + (58 - g) * gr; o[2] = b + (52 - b) * gr;
+            o[3] = (1 - j) * .55 + fine * .2 + m * .15 + sstep(0, 5, e) * .1;
+            o[4] = j > .5 ? .97 : .52 + .3 * m + .12 * fine;
+        }, 38);
+
+        // 抛光大理石：湍流纹理、细脉、板缝
+        const bakeMarble = () => bake(512, (u, v, o) => {
+            const t = fb(u, v, 4, 5), t2 = fb(u + 3, v, 8, 4, 1, 2), cl = fb(u, v, 8, 4);
+            const vein = Math.pow(1 - Math.abs(Math.sin((u * 3 + v * 2 + t * 3.2) * Math.PI)), 22);
+            const vein2 = Math.pow(1 - Math.abs(Math.sin((u * 5 - v * 4 + t2 * 4) * Math.PI)), 40) * .7;
+            const sx = (u * 4) % 1, sy = (v * 8) % 1;
+            const seam = 1 - sstep(.8, 3, Math.min(Math.min(sx, 1 - sx) * 128, Math.min(sy, 1 - sy) * 64));
+            const k = .95 + .06 * cl, vv = Math.min(1, (vein + vein2) * .65);
+            let r = 238 * k, g = 235 * k, b = 226 * k;
+            r += (140 - r) * vv; g += (146 - g) * vv; b += (158 - b) * vv;
+            o[0] = r + (110 - r) * seam * .8; o[1] = g + (108 - g) * seam * .8; o[2] = b + (104 - b) * seam * .8;
+            o[3] = 1 - seam * .6 + cl * .05; o[4] = .22 + .25 * cl + seam * .7;
+        }, 10);
+
+        // 玻璃幕墙：铝框、天空倒影、窗下裙板、水渍，夜间随机亮灯
+        const bakeGlass = () => bake(1024, (u, v, o) => {
+            const px = (u * 4) % 1, py = (v * 4) % 1, ci = Math.floor(u * 4), cj = Math.floor(v * 4), hh = hs(ci, cj);
+            const e = Math.min(px, 1 - px, py, 1 - py) * 256;
+            if (e < 9) { o[0] = 78; o[1] = 86; o[2] = 96; o[3] = 1; o[4] = .42; o[5] = .9; return; }
+            const sp = py > .82, sky = fb(u, v, 4, 4), tt = 1 - py;
+            let r = 24 + 40 * tt + (sky - .5) * 80 + hh * 14, g = 62 + 56 * tt + (sky - .5) * 70 + hh * 12, b = 104 + 64 * tt + (sky - .5) * 60;
+            if (sp) { r *= .45; g *= .5; b *= .6; }
+            const dirt = 1 - sstep(.88, 1, py) * .3;
+            o[0] = r * dirt; o[1] = g * dirt; o[2] = b * dirt;
+            o[3] = sp ? .15 : 0; o[4] = sp ? .35 : .07 + .08 * fb(u, v, 32, 2); o[5] = sp ? .7 : .55;
+            if (!sp && hs(ci + 9, cj + 4) > .46) { const w = .45 + .55 * hs(ci, cj + 17); o[6] = 255 * w; o[7] = 205 * w; o[8] = 140 * w; }
+            if (py < .04) { o[6] = 40; o[7] = 140; o[8] = 190; }
+        }, 30, true);
+
+        // 五一体育场：割草条纹、草叶噪点、球门磨损、颗粒塑胶跑道
+        const bakePitch = () => bake(1024, (u, v, o) => {
+            const X = (u - .5) / .46, Z = (v - .5) / .332, q = Math.hypot(X, Z), blade = N(u * 360, v * 360, 999), mow = fb(u, v, 6, 3, 0);
+            const px = u * 1024, py = v * 1024;
+            let r, g, b, ro = .95, h = blade * .9;
+            if (u > .205 && u < .795 && v > .303 && v < .697) {
+                const s = Math.floor((u - .205) / (.59 / 14)) % 2, f = .8 + .35 * blade + .12 * mow;
+                r = (s ? 38 : 30) * f; g = (s ? 128 : 112) * f; b = (s ? 50 : 42) * f;
+                const wear = sstep(.09, .02, Math.min(Math.hypot(u - .26, v - .5), Math.hypot(u - .74, v - .5))) * .6 * mow;
+                r += (110 - r) * wear; g += (92 - g) * wear; b += (60 - b) * wear;
+                const inY = py >= 317 && py <= 707, inX = px >= 217 && px <= 807;
+                let ld = Math.min(inY ? Math.min(Math.abs(px - 220), Math.abs(px - 804), Math.abs(px - 352) * (py > 400 && py < 624 ? 1 : 9), Math.abs(px - 672) * (py > 400 && py < 624 ? 1 : 9), Math.abs(px - 512)) : 9,
+                    inX ? Math.min(Math.abs(py - 320), Math.abs(py - 704), (px < 352 || px > 672) ? Math.abs(py - 400) : 9, (px < 352 || px > 672) ? Math.abs(py - 624) : 9) : 9, Math.abs(Math.hypot(px - 512, py - 512) - 55));
+                const lw = 1 - sstep(1.6, 3.2, ld + (blade - .5) * 2);
+                r += (240 - r) * lw; g += (244 - g) * lw; b += (238 - b) * lw; ro = .85;
+            } else if (q < 1) {
+                const gr = .82 + .3 * N(u * 500, v * 500, 999), lk = (1 - q) / .03, dl = Math.abs(lk - Math.round(lk)) * 14;
+                r = 172 * gr; g = 58 * gr; b = 44 * gr; ro = .8; h = gr * .3;
+                if (lk > -.2 && lk < 3.2 && dl < 1.5) { r = 235; g = 235; b = 230; }
+            } else { const c = .85 + .3 * blade; r = 96 * c; g = 98 * c; b = 100 * c; ro = .9; h = c * .2; }
+            o[0] = r; o[1] = g; o[2] = b; o[3] = h; o[4] = ro;
+        }, 24);
+
+        // 水面法线：多向叠加波纹
+        const bakeWater = () => bake(512, (u, v, o) => {
+            let h = 0;
+            [[3, 1, 0], [2, 4, 1.7], [5, 3, 3.1], [1, 6, .6], [7, 2, 4.4]].forEach(([a, b, p], i) => { h += Math.sin((u * a + v * b + fb(u, v, 4, 3, 1, i) * 1.4) * Math.PI * 2 + p) * (.5 / (i + 1)); });
+            o[3] = h * .5 + fb(u, v, 32, 3) * .35;
+        }, 14);
+
+        // 朝鲜传统瓦屋面：筒瓦、瓦垄阴影、苔藓
+        const bakeRoof = () => bake(512, (u, v, o) => {
+            const cu = u * 10, cv = v * 10, col = Math.floor(cu), row = Math.floor(cv), fx = cu - col, fy = cv - row;
+            const hh = hs(col, row), crown = Math.sin(fx * Math.PI), mn = fb(u, v, 8, 4);
+            const k = (.62 + .3 * hh + .1 * (N(u * 256, v * 256, 256) - .5)) * (1 - (sstep(.78, 1, fy) * .5 + (1 - crown) * .22));
+            const mo = sstep(.6, .78, mn) * .55 * (1 - crown * .4);
+            const r = 196 * k, g = 200 * k, b = 205 * k;
+            o[0] = r + (92 - r) * mo; o[1] = g + (112 - g) * mo; o[2] = b + (70 - b) * mo;
+            o[3] = crown * .55 + fy * .4 + (N(u * 128, v * 128, 128) - .5) * .08; o[4] = .5 + .25 * hh + mo * .3; o[5] = .05;
+        }, 22);
+
+        // 朱红漆木：木纹、漆面剥落
+        const bakeWood = () => bake(512, (u, v, o) => {
+            const w = fb(u, v, 4, 4), gr = Math.sin((u * 26 + w * 5) * Math.PI * 2) * .5 + .5, pore = N(u * 90, v * 8, 90, 8);
+            const k = .82 + .22 * gr + .1 * (pore - .5), wear = sstep(.7, .9, fb(u + 4, v, 8, 3)) * .5;
+            const r = 154 * k, g = 30 * k, b = 34 * k;
+            o[0] = r + (118 - r) * wear; o[1] = g + (74 - g) * wear; o[2] = b + (44 - b) * wear;
+            o[3] = gr * .5 + pore * .3; o[4] = .38 + .25 * gr + wear * .3;
+        }, 10);
+
+        // 钢板：板缝、划痕、锈迹
+        const bakeSteel = () => bake(512, (u, v, o) => {
+            const sx = (u * 8) % 1, sy = (v * 4) % 1, seam = 1 - sstep(.8, 2.6, Math.min(Math.min(sx, 1 - sx) * 64, Math.min(sy, 1 - sy) * 128));
+            const rust = sstep(.5, .78, N(u * 24, v * 3, 24, 3) * (.6 + .6 * v) + (fb(u, v, 16, 3) - .5) * .4);
+            const k = .72 + .22 * fb(u, v, 8, 4) + (N(u * 8, v * 140, 8, 140) > .93 ? .15 : 0) - seam * .35;
+            const r = 150 * k, g = 156 * k, b = 162 * k;
+            o[0] = r + (128 - r) * rust; o[1] = g + (74 - g) * rust; o[2] = b + (38 - b) * rust;
+            o[3] = (1 - seam) * .5 + fb(u, v, 32, 3) * .15 - rust * .1; o[4] = .38 + .5 * rust + seam * .3 + .1 * fb(u, v, 32, 2); o[5] = .9 - rust * .7;
+        }, 16);
+
+        const bakeGrass = () => bake(512, (u, v, o) => {
+            const m = fb(u, v, 4, 4), fine = N(u * 200, v * 200, 200), pa = sstep(.55, .72, fb(u, v, 8, 3, 1, 3)) * .6, k = .75 + .5 * fine + .15 * (m - .5);
+            const r = 52 * k, g = 84 * k, b = 40 * k;
+            o[0] = r + (104 - r) * pa; o[1] = g + (88 - g) * pa; o[2] = b + (58 - b) * pa; o[3] = fine * .8 + m * .3; o[4] = .96;
+        }, 28);
+
+        const bakeSnow = () => bake(512, (u, v, o) => {
+            const m = fb(u, v, 4, 4), fine = N(u * 160, v * 160, 160), gl = N(u * 220 + 9, v * 220, 220) > .93 ? 1 : 0, k = .9 + .12 * m;
+            o[0] = 236 * k + gl * 20; o[1] = 242 * k + gl * 14; o[2] = 252 * k; o[3] = m * .6 + fine * .25; o[4] = .6 - gl * .3;
+        }, 14);
+
+        const bakeSand = () => bake(512, (u, v, o) => {
+            const w = fb(u, v, 4, 3), rip = Math.sin((u * 6 + v * 2 + w * 2.2) * Math.PI * 2) * .5 + .5, gr = N(u * 220, v * 220, 220), k = .84 + .12 * rip + .18 * (gr - .5);
+            o[0] = 226 * k; o[1] = 204 * k; o[2] = 152 * k; o[3] = rip * .6 + gr * .25; o[4] = .93;
+        }, 18);
+
+        // 雪山岩壁：岩层、垂直冲沟、雪线
+        const bakePeak = () => bake(512, (u, v, o) => {
+            const t = 1 - v, n = fb(u, v, 8, 4), rav = N(u * 18, v * 2.5, 18, 3);
+            const sn = sstep(.46, .6, t + (n - .5) * .55 + (rav - .5) * .1), k = .75 + .4 * n - .22 * sstep(.55, .75, rav);
+            const r = 112 * k, g = 104 * k, b = 94 * k;
+            o[0] = r + (246 - r) * sn; o[1] = g + (249 - g) * sn; o[2] = b + (253 - b) * sn; o[3] = n * .7 + rav * .5 - sn * .1; o[4] = .92 - sn * .35;
+        }, 32);
+
+        // 程序化天空环境图：提供玻璃/金属/水面/抛光石材的真实反射
+        function makeEnv(day) {
+            const sc = new THREE.Scene(), g = new THREE.SphereGeometry(100, 32, 16), p = g.attributes.position, col = [];
+            const Z = day ? [[.27, .5, .82], [.78, .88, .96], [.32, .36, .3]] : [[.02, .05, .12], [.1, .17, .33], [.02, .03, .06]];
+            for (let i = 0; i < p.count; i++) {
+                const y = p.getY(i) / 100;
+                col.push(...(y >= 0 ? Z[1].map((q, k) => q + (Z[0][k] - q) * Math.pow(y, .55)) : Z[1].map((q, k) => q + (Z[2][k] - q) * Math.pow(-y, .4))));
+            }
+            g.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
+            sc.add(new THREE.Mesh(g, new THREE.MeshBasicMaterial({ vertexColors: true, side: THREE.BackSide })));
+            const panel = (rgb, w, h, pos) => { const m = new THREE.Mesh(new THREE.PlaneGeometry(w, h), new THREE.MeshBasicMaterial({ side: THREE.DoubleSide })); m.material.color.setRGB(rgb[0], rgb[1], rgb[2]); m.position.set(pos[0], pos[1], pos[2]); m.lookAt(0, 0, 0); sc.add(m); };
+            if (day) { panel([9, 8, 6.5], 36, 36, [55, 70, 45]); panel([1.6, 1.8, 2.2], 90, 14, [-70, 40, -30]); }
+            else { panel([1.1, 1.5, 2.6], 26, 26, [-50, 75, 40]); panel([2.6, 1.5, .7], 80, 8, [60, 10, -60]); panel([.6, .9, 1.6], 90, 12, [0, 30, 90]); }
+            const pm = new THREE.PMREMGenerator(renderer), rt = pm.fromScene(sc, .03);
+            pm.dispose();
+            return rt.texture;
+        }
+
+        // 带岩脊起伏的山峰几何
+        function makePeakGeometry(r, h) {
+            const g = new THREE.ConeGeometry(r, h, 32, 20), p = g.attributes.position;
+            for (let i = 0; i < p.count; i++) {
+                const x = p.getX(i), y = p.getY(i), z = p.getZ(i), t = y / h + .5;
+                const rid = 1 - Math.abs(N(x * .2 + y * .06 + 31, z * .2 + 17) * 2 - 1);
+                const s = 1 + (rid - .5) * .5 * (1 - t * .5) + (N(x * .6 + 5, z * .6 + y * .3) - .5) * .18;
+                p.setXYZ(i, x * s, y + (N(x * .35 + 3, z * .35 + 8) - .5) * 1.8 * (t < .97 ? 1 : 0), z * s);
+            }
+            g.computeVertexNormals();
+            return g;
+        }
+
+        // 城市场景材质（按需烘焙并缓存）
+        function makeCityMats(T, cityId) {
+            const M = {}, V2 = (a) => new THREE.Vector2(a, a);
+            const def = (k, f) => Object.defineProperty(M, k, { get: () => lazy('m_' + k, f), enumerable: true });
+            const S = (k, f) => lazy('b_' + k, f);
+            const pbr = (b, rx, ry, ex = {}) => new THREE.MeshStandardMaterial(Object.assign({
+                map: rep(b.map, rx, ry), normalMap: rep(b.nor, rx, ry), normalScale: V2(1), roughnessMap: rep(b.orm, rx, ry), roughness: 1, metalness: 0
+            }, ex));
+            def('graniteMat', () => pbr(S('stone', bakeStone), 2, 6, { envMapIntensity: .55 }));
+            def('whiteMarbleMat', () => pbr(S('marble', bakeMarble), 1, 2, { normalScale: V2(.6), envMapIntensity: 1 }));
+            def('bronzeMat', () => new THREE.MeshStandardMaterial({ color: 0x7a5a36, normalMap: rep(S('steel', bakeSteel).nor, 3, 3), normalScale: V2(.5), roughness: .34, metalness: 1, envMapIntensity: 1.5 }));
+            def('blueTileRoofMat', () => pbr(S('roof', bakeRoof), 4, 3, { color: 0x4a6785, envMapIntensity: .5, side: THREE.DoubleSide }));
+            def('redPillarMat', () => pbr(S('wood', bakeWood), 1, 1, { envMapIntensity: .8 }));
+            def('waterMat', () => new THREE.MeshPhysicalMaterial({ color: 0x0b3a5e, normalMap: rep(T.waterNormal, 16, 16), normalScale: V2(.8), roughness: .07, metalness: .1, clearcoat: 1, clearcoatRoughness: .06, envMapIntensity: 1.6 }));
+            def('grassMat', () => pbr(S('grass', bakeGrass), 6, 6, { color: 0xc8d8b8 }));
+            def('sandMat', () => pbr(S('sand', bakeSand), 14, 2));
+            def('pitchMat', () => pbr(S('pitch', bakePitch), 1, 1, { normalScale: V2(.8) }));
+            def('peakMat', () => pbr(S('peak', bakePeak), 1, 1));
+            Object.defineProperty(M, 'groundMat', { get: () => cityId === 'samjiyon' ? lazy('m_gsnow', () => pbr(S('snow', bakeSnow), 20, 20)) : lazy('m_ggrass', () => pbr(S('grass', bakeGrass), 20, 20, { color: 0xb4c4a4 })) });
+            M.steelMat = (color) => lazy('steel_' + color, () => { const b = S('steel', bakeSteel); return new THREE.MeshStandardMaterial({ color, map: rep(b.map, 2, 2), normalMap: rep(b.nor, 2, 2), roughnessMap: rep(b.orm, 2, 2), metalnessMap: rep(b.orm, 2, 2), roughness: 1, metalness: 1, envMapIntensity: 1.2 }); });
+            M.roofMat = (color) => lazy('roof_' + color, () => pbr(S('roof', bakeRoof), 3, 2, { color, envMapIntensity: .5, side: THREE.DoubleSide }));
+            M.facadeMat = (color, h) => lazy('fac_' + color + '_' + Math.round(h), () => {
+                const b = S('glass', bakeGlass), ry = Math.max(1, Math.round(h / 11.2)), c = new THREE.Color(color).lerp(new THREE.Color(0xffffff), .65);
+                return new THREE.MeshStandardMaterial({ color: c, map: rep(b.map, 1.5, ry), normalMap: rep(b.nor, 1.5, ry), roughnessMap: rep(b.orm, 1.5, ry), metalnessMap: rep(b.orm, 1.5, ry), emissiveMap: rep(b.emi, 1.5, ry), emissive: 0xffffff, emissiveIntensity: .55, roughness: 1, metalness: 1, envMapIntensity: 1.4 });
+            });
+            M.makeGlass = (ei) => { const b = S('glass', bakeGlass); return new THREE.MeshPhysicalMaterial({ map: b.map, normalMap: b.nor, roughnessMap: b.orm, metalnessMap: b.orm, emissiveMap: b.emi, emissive: 0xffffff, emissiveIntensity: ei, roughness: 1, metalness: 1, clearcoat: .6, clearcoatRoughness: .1, envMapIntensity: 1.7 }); };
+            return M;
+        }
+
+        // 真实起伏地形：高度场 → 位移网格 + 卫星式地表贴图(森林/农田/岩石/雪/沙滩/河流/城区) + 细节法线
+        function buildTerrain(T) {
+            const OUT = [[-48, -6], [-36, -18], [-20, -32], [-4, -36], [16, -52], [36, -56], [54, -52], [60, -42], [42, -32], [34, -18], [16, -4], [6, 16], [14, 34], [8, 46], [-12, 52], [-26, 44], [-38, 36], [-34, 24], [-36, 8]];
+            const MT = [[16, -46, 14, 11.5], [18, -34, 16, 6.5], [-4, -20, 14, 5.8], [-16, -6, 11, 4.5], [10, 32, 10, 5.4], [34, -38, 12, 5.2]];
+            const RV = new THREE.CatmullRomCurve3([new THREE.Vector3(-4, 0, -8), new THREE.Vector3(-12, 0, 8), new THREE.Vector3(-24, 0, 22), new THREE.Vector3(-34, 0, 28)]).getPoints(40);
+            const S = 124, cx = 6, cz = -2, R = 768, tx = S / R;
+            const sdPoly = (x, z) => {
+                let ins = false, d = 1e9;
+                for (let i = 0, j = OUT.length - 1; i < OUT.length; j = i++) {
+                    const xi = OUT[i][0], zi = OUT[i][1], xj = OUT[j][0], zj = OUT[j][1];
+                    if ((zi > z) !== (zj > z) && x < (xj - xi) * (z - zi) / (zj - zi) + xi) ins = !ins;
+                    const dx = xj - xi, dz = zj - zi, t = clamp01(((x - xi) * dx + (z - zi) * dz) / (dx * dx + dz * dz)), ex = xi + t * dx - x, ez = zi + t * dz - z;
+                    d = Math.min(d, ex * ex + ez * ez);
+                }
+                return ins ? Math.sqrt(d) : -Math.sqrt(d);
+            };
+            const rd = (x, z) => { let m = 1e9; for (const p of RV) { const d = (p.x - x) * (p.x - x) + (p.z - z) * (p.z - z); if (d < m) m = d; } return Math.sqrt(m); };
+            const TH = new Float32Array(R * R), RD = new Float32Array(R * R);
+            const heightAt = (x, z, k) => {
+                const u = (x - cx) / S + .5, v = (z - cz) / S + .5, sd = sdPoly(x, z);
+                let h = 3.2 + (fb(u, v, 7, 4, 0) - .5) * .7;
+                for (const m of MT) { const d = Math.hypot(x - m[0], z - m[1]) / m[2]; if (d < 2.2) h += m[3] * Math.exp(-d * d * 1.5) * (.42 + .8 * (1 - Math.abs(fb(u + .13, v + .07, 11, 4, 0) * 2 - 1))); }
+                h += 1.5 * sstep(-6, -38, z) * fb(u + .3, v, 5, 3, 0);
+                h = -1.5 + (h + 1.5) * sstep(-3.4, 2, sd + (fb(u, v, 16, 3, 0) - .5) * 2.2);
+                if (h > 3) h -= 2.4 * sstep(3.4, 2, Math.hypot(x - 16, z + 49.5));
+                RD[k] = sd > -1 ? rd(x, z) : 9;
+                return h - sstep(2, .5, RD[k]) * 1.2 * sstep(.2, 1.2, h);
+            };
+            for (let j = 0; j < R; j++) for (let i = 0; i < R; i++) TH[j * R + i] = heightAt(cx + ((i + .5) / R - .5) * S, cz + ((j + .5) / R - .5) * S, j * R + i);
+
+            const mkc = () => { const c = cvs(R), x = c.getContext('2d'); return { c, x, d: x.createImageData(R, R) }; };
+            const A = mkc(), O = mkc(), D = mkc(), DH = new Float32Array(R * R);
+            const CT = Object.values(CITIES_DATA).map((c) => [c.mapPos.x, c.mapPos.z, c.id === 'pyongyang' ? 1.5 : 1]);
+            const PAL = [[104, 142, 62], [160, 164, 78], [182, 152, 92], [92, 118, 56]];
+            let r = 0, g = 0, b = 0;
+            const bl = (t, a, c, d) => { r += (a - r) * t; g += (c - g) * t; b += (d - b) * t; };
+            for (let j = 0; j < R; j++) for (let i = 0; i < R; i++) {
+                const k = j * R + i, h = TH[k], e = h - 3.2, u = (i + .5) / R, v = (j + .5) / R, x = cx + (u - .5) * S, z = cz + (v - .5) * S;
+                const slope = Math.hypot(TH[j * R + Math.min(i + 1, R - 1)] - TH[j * R + Math.max(i - 1, 0)], TH[Math.min(j + 1, R - 1) * R + i] - TH[Math.max(j - 1, 0) * R + i]) / (2 * tx);
+                const nz = fb(u, v, 48, 3, 0), cn = N(u * 190, v * 190, 999), f = .72 + .55 * cn + .3 * (nz - .5);
+                r = 34 * f; g = 66 * f; b = 34 * f;
+                bl(sstep(.55, .8, fb(u, v, 9, 3, 0)) * .55, 78, 96, 44);
+                const a1 = x * .2 + z * .07, b1 = -x * .07 + z * .2, ia = Math.floor(a1), ib = Math.floor(b1), hh = hs(ia, ib), fa = a1 - ia, fc = b1 - ib;
+                const fp = PAL[Math.min(3, Math.floor(hh * 4))], fs = .92 + .08 * Math.sin(a1 * 90 + hh * 20);
+                const wF = sstep(1.7, .6, e) * sstep(.55, .2, slope) * (h > .5 ? 1 : 0);
+                bl(wF * .95, fp[0] * fs, fp[1] * fs, fp[2] * fs);
+                if (wF > .3 && Math.min(fa, 1 - fa, fc, 1 - fc) < .045) bl(wF * .7, 52, 78, 40);
+                const wR = Math.max(sstep(.5, 1.05, slope), sstep(4.8, 7.4, e) * .8), st = (.85 + .2 * Math.sin(h * 10 + nz * 6)) * (.8 + .4 * nz);
+                bl(wR, 120 * st, 110 * st, 98 * st);
+                const wS = sstep(6.3, 8.2, e + (nz - .5) * 2.4) * (1 - sstep(.9, 1.7, slope));
+                bl(wS, 245 - 6 * cn, 248 - 5 * cn, 252);
+                const wB = sstep(.95, .25, h), sc2 = .93 + .07 * cn;
+                bl(wB, 226 * sc2, 208 * sc2, 160 * sc2); bl(sstep(.35, -.15, h) * .45, 150, 132, 98);
+                let rough = wS > .5 ? .55 : wB > .5 ? .9 : .97, met = 0, dh = wR > .5 ? nz * 1.3 : wF > .5 ? .15 * Math.sin(a1 * 90) : wS > .5 ? nz * .4 : cn * .9;
+                for (const c of CT) {
+                    const d = Math.hypot(x - c[0], z - c[1]) / c[2];
+                    if (d < 3.4) { const w = sstep(3.4, 1.9, d) * .92, gx = x * 2.6 - Math.floor(x * 2.6), gz = z * 2.6 - Math.floor(z * 2.6), s2 = (gx < .14 || gz < .14) ? .6 : 1, q = s2 * (.85 + .3 * cn); bl(w, 158 * q, 152 * q, 142 * q); if (w > .4) { rough = .85; dh = s2 * .3; } }
+                }
+                if (h < -.2) { const t = sstep(-.2, -1.5, h); r = 140 + (10 - 140) * t; g = 200 + (56 - 200) * t; b = 180 + (92 - 180) * t; rough = .05; met = .2; dh = 0; }
+                bl(sstep(-.45, -.3, h) * (1 - sstep(-.2, 0, h)) * .8, 238, 246, 246);
+                const dr = RD[k];
+                if (dr < 2.2 && h > .3) { bl(sstep(2.2, 1.3, dr) * .35, 62, 88, 50); const w = sstep(1.05, .65, dr); bl(w, 34, 84, 116); if (w > .5) { rough = .06; met = .35; dh = 0; } }
+                const dl = Math.hypot(x - 16, z + 49.5);
+                if (dl < 2.4 && h > 3) { const w = sstep(2.3, 1.9, dl); bl(w, 18, 66, 108); if (w > .5) { rough = .05; met = .4; dh = 0; } }
+                const q4 = k * 4;
+                A.d.data[q4] = r; A.d.data[q4 + 1] = g; A.d.data[q4 + 2] = b; A.d.data[q4 + 3] = 255;
+                O.d.data[q4] = 255; O.d.data[q4 + 1] = rough * 255; O.d.data[q4 + 2] = met * 255; O.d.data[q4 + 3] = 255;
+                DH[k] = dh;
+            }
+            for (let j = 0; j < R; j++) for (let i = 0; i < R; i++) {
+                const l = DH[j * R + Math.max(i - 1, 0)], rr = DH[j * R + Math.min(i + 1, R - 1)], u = DH[Math.max(j - 1, 0) * R + i], d = DH[Math.min(j + 1, R - 1) * R + i];
+                const nx = (l - rr) * 9, ny = (d - u) * 9, il = 1 / Math.hypot(nx, ny, 1), q4 = (j * R + i) * 4;
+                D.d.data[q4] = (nx * il * .5 + .5) * 255; D.d.data[q4 + 1] = (ny * il * .5 + .5) * 255; D.d.data[q4 + 2] = (il * .5 + .5) * 255; D.d.data[q4 + 3] = 255;
+            }
+            [A, O, D].forEach((m) => m.x.putImageData(m.d, 0, 0));
+            const tex = (c) => { const t = new THREE.CanvasTexture(c); t.anisotropy = renderer.capabilities.getMaxAnisotropy(); return t; };
+            const orm = tex(O.c);
+            const thAt = (x, z) => {
+                const fx = ((x - cx) / S + .5) * R - .5, fz = ((z - cz) / S + .5) * R - .5;
+                const i = Math.max(0, Math.min(R - 2, Math.floor(fx))), j = Math.max(0, Math.min(R - 2, Math.floor(fz))), a = clamp01(fx - i), c = clamp01(fz - j);
+                return TH[j * R + i] * (1 - a) * (1 - c) + TH[j * R + i + 1] * a * (1 - c) + TH[(j + 1) * R + i] * (1 - a) * c + TH[(j + 1) * R + i + 1] * a * c;
+            };
+            terrainHeightAt = thAt;
+            const geo = new THREE.PlaneGeometry(S, S, 248, 248);
+            geo.rotateX(-Math.PI / 2); geo.translate(cx, 0, cz);
+            const pa = geo.attributes.position;
+            for (let i = 0; i < pa.count; i++) pa.setY(i, thAt(pa.getX(i), pa.getZ(i)));
+            geo.computeVertexNormals();
+            const land = new THREE.Mesh(geo, new THREE.MeshStandardMaterial({ map: tex(A.c), normalMap: tex(D.c), normalScale: new THREE.Vector2(1.2, 1.2), roughnessMap: orm, metalnessMap: orm, roughness: 1, metalness: 1, envMapIntensity: .9 }));
+            land.castShadow = land.receiveShadow = true;
+            countryMapGroup.add(land);
+            const ocean = new THREE.Mesh(new THREE.PlaneGeometry(420, 420), new THREE.MeshPhysicalMaterial({ color: 0x0a3d68, normalMap: rep(T.waterNormal, 36, 36), normalScale: new THREE.Vector2(.75, .75), roughness: .08, metalness: .15, clearcoat: 1, clearcoatRoughness: .08, transparent: true, opacity: .9, envMapIntensity: 1.6 }));
+            ocean.rotation.x = -Math.PI / 2; ocean.position.y = -.2; ocean.receiveShadow = true;
+            window._oceanNormal = ocean.material.normalMap;
+            countryMapGroup.add(ocean);
+            const bp = [];
+            OUT.forEach((p, i) => { const q = OUT[(i + 1) % OUT.length]; for (let s = 0; s < 14; s++) { const t = s / 14, x = p[0] + (q[0] - p[0]) * t, z = p[1] + (q[1] - p[1]) * t; bp.push(new THREE.Vector3(x, Math.max(thAt(x, z), .3) + .25, z)); } });
+            countryMapGroup.add(new THREE.LineLoop(new THREE.BufferGeometry().setFromPoints(bp), new THREE.LineBasicMaterial({ color: 0xF5C342, transparent: true, opacity: .85 })));
+        }
+
+        function tag(o, id) { o.traverse((m) => { if (m.isMesh) { m.userData.landmarkId = id; m.castShadow = true; interactiveMeshes.push(m); } }); return o; }
+
+        // 起翘檐口的瓦屋顶：f=0 攒尖/庑殿，f>0 带平台(用于重檐)
+        function roofGeo(w, d, h, over, f = 0, up = .9) {
+            const W = w / 2 + over, D = d / 2 + over, tw = W * f + Math.max(0, W - D) * (1 - f), td = D * f;
+            const E = [[-W, 0, -D], [W, 0, -D], [W, 0, D], [-W, 0, D]], R = [[-tw, h, -td], [tw, h, -td], [tw, h, td], [-tw, h, td]];
+            const pos = [], uv = [], idx = [];
+            for (let i = 0; i < 4; i++) {
+                const A0 = E[i], A1 = E[(i + 1) % 4], B0 = R[i], B1 = R[(i + 1) % 4], nt = 10, ns = 4, base = pos.length / 3;
+                const el = Math.hypot(A1[0] - A0[0], A1[2] - A0[2]), sl = Math.hypot(B0[0] - A0[0], B0[1], B0[2] - A0[2]);
+                for (let s = 0; s <= ns; s++) for (let t = 0; t <= nt; t++) {
+                    const a = t / nt, c = s / ns, P = [0, 1, 2].map((k) => (A0[k] + (A1[k] - A0[k]) * a) * (1 - c) + (B0[k] + (B1[k] - B0[k]) * a) * c);
+                    P[1] += up * (1 - c) * (1 - c) * Math.pow(Math.abs(2 * a - 1), 3);
+                    pos.push(P[0], P[1], P[2]); uv.push(a * el / 18, c * sl / 18);
+                }
+                const flip = ((A1[2] - A0[2]) * (B0[0] - A0[0]) - (A1[0] - A0[0]) * (B0[2] - A0[2])) < 0;
+                for (let s = 0; s < ns; s++) for (let t = 0; t < nt; t++) {
+                    const a = base + s * (nt + 1) + t, b = a + 1, c2 = a + nt + 1, d2 = c2 + 1;
+                    if (flip) idx.push(a, c2, b, b, c2, d2); else idx.push(a, b, c2, b, d2, c2);
+                }
+            }
+            const g = new THREE.BufferGeometry();
+            g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+            g.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
+            g.setIndex(idx); g.computeVertexNormals();
+            return g;
+        }
+
+        // 朝鲜传统殿阁：双层石台+台阶、廊柱、额枋、重檐起翘屋顶
+        function hall(M, w, d, id, wh = 4.5, wm = null, tiers = 2) {
+            const g = new THREE.Group(), bx = (a, b, c) => new THREE.BoxGeometry(a, b, c);
+            const add = (geo, mat, x, y, z) => { const m = new THREE.Mesh(geo, mat); m.position.set(x, y, z); m.receiveShadow = true; g.add(m); return m; };
+            add(bx(w + 3.2, .8, d + 3.2), M.graniteMat, 0, .4, 0);
+            add(bx(w + 1.8, .8, d + 1.8), M.graniteMat, 0, 1.2, 0);
+            add(bx(Math.min(5, w * .3), 1.6, 1.8), M.graniteMat, 0, .8, (d + 1.8) / 2 + .6);
+            add(bx(w - 1.2, wh, d - 1.2), wm || M.redPillarMat, 0, 1.6 + wh / 2, 0);
+            const n = Math.max(3, Math.round(w / 3)), m2 = Math.max(2, Math.round(d / 3)), cg = new THREE.CylinderGeometry(.3, .34, wh, 10);
+            for (let i = 0; i <= n; i++) for (const z of [-1, 1]) add(cg, M.redPillarMat, -w / 2 + .5 + (w - 1) * i / n, 1.6 + wh / 2, z * (d / 2 - .2));
+            for (let i = 1; i < m2; i++) for (const x of [-1, 1]) add(cg, M.redPillarMat, x * (w / 2 - .5), 1.6 + wh / 2, -d / 2 + .2 + (d - .4) * i / m2);
+            add(bx(w + .6, .7, d + .6), M.redPillarMat, 0, 1.6 + wh + .35, 0);
+            let y = 1.6 + wh + .7;
+            const h1 = Math.max(2.2, Math.min(w, d) * .3);
+            add(roofGeo(w, d, h1, 2.2, tiers > 1 ? .5 : 0), M.blueTileRoofMat, 0, y, 0);
+            if (tiers > 1) {
+                y += h1;
+                add(bx(w * .55, wh * .5, d * .55), M.redPillarMat, 0, y + wh * .25, 0);
+                y += wh * .5;
+                add(roofGeo(w * .55, d * .55, Math.max(1.6, h1 * .7), 1.6, 0), M.blueTileRoofMat, 0, y, 0);
+            }
+            return tag(g, id);
+        }
+
+        // 现代塔楼：基座裙楼、转角立柱、挑檐、退台、顶冠与天线
+        function makeTower(w, h, d, mat, M) {
+            const g = new THREE.Group(), H = h - 3, bh = H * .72, uh = H * .28, bx = (a, b, c) => new THREE.BoxGeometry(a, b, c);
+            const add = (geo, m, x, y, z) => { const o = new THREE.Mesh(geo, m); o.position.set(x, y, z); g.add(o); return o; };
+            const st = M.steelMat(0x55606b);
+            add(bx(w * 1.35, 3, d * 1.35), M.graniteMat, 0, 1.5, 0);
+            add(bx(w, bh, d), mat, 0, 3 + bh / 2, 0);
+            add(bx(w * 1.08, .5, d * 1.08), M.graniteMat, 0, 3 + bh, 0);
+            add(bx(w * .76, uh, d * .76), mat, 0, 3 + bh + uh / 2, 0);
+            add(bx(w * .4, 1.6, d * .4), st, 0, h + .8, 0);
+            add(new THREE.CylinderGeometry(.1, .14, 5, 6), st, 0, h + 4.1, 0);
+            for (const sx of [-1, 1]) for (const sz of [-1, 1]) add(bx(.7, bh, .7), M.graniteMat, sx * w / 2, 3 + bh / 2, sz * d / 2);
+            return g;
+        }
+
+        // 鸭绿江大桥：石砌六边桥墩 + 五跨钢桁拱 + 吊杆 + 横撑 + 栏杆
+        function yaluBridge(M) {
+            const G = new THREE.Group(), L = 95, n = 5, sp = L / n, st = M.steelMat(0x3b86b8), dk = M.steelMat(0x3a3f45), bx = (a, b, c) => new THREE.BoxGeometry(a, b, c);
+            const add = (geo, m, x, y, z) => { const o = new THREE.Mesh(geo, m); o.position.set(x, y, z); G.add(o); return o; };
+            for (let k = 0; k <= n; k++) { const x = -L / 2 + k * sp; add(new THREE.CylinderGeometry(1.6, 2.4, 7.4, 8), M.graniteMat, x, 3.7, 0); add(bx(3.4, .8, 10.4), M.graniteMat, x, 7.4, 0); }
+            add(bx(L, .5, 9.2), dk, 0, 8.05, 0);
+            for (const z of [-4.5, 4.5]) {
+                add(bx(L, 1.2, .5), st, 0, 8.1, z); add(bx(L, .12, .12), st, 0, 9.4, z);
+                for (let x = -L / 2; x <= L / 2 + .1; x += sp / 6) add(bx(.1, 1, .1), st, x, 8.9, z);
+            }
+            const arch = (x, cx) => 8.5 + 8 * (1 - Math.pow(2 * (x - cx) / sp, 2));
+            for (let i = 0; i < n; i++) {
+                const cx = -L / 2 + (i + .5) * sp;
+                for (const z of [-4.5, 4.5]) {
+                    const pts = []; for (let j = 0; j <= 12; j++) { const x = cx - sp / 2 + sp * j / 12; pts.push(new THREE.Vector3(x, arch(x, cx), z)); }
+                    add(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(pts), 24, .38, 6), st, 0, 0, 0);
+                    for (let j = 1; j <= 5; j++) { const x = cx - sp / 2 + sp * j / 6, yt = arch(x, cx); add(bx(.16, yt - 8.6, .16), st, x, (8.6 + yt) / 2, z); }
+                }
+                for (let j = 2; j <= 4; j++) { const x = cx - sp / 2 + sp * j / 6; add(bx(.25, .25, 9), st, x, arch(x, cx), 0); }
+            }
+            return tag(G, 'yalu_bridge');
+        }
+
+        function createPBRTextures() {
+            return { waterNormal: lazy('b_water', bakeWater).nor, envDay: makeEnv(true), envNight: makeEnv(false) };
+        }
+
+        /**
+         * ============================================================================
+         * 构建整个朝鲜全境 3D 立体地形沙盘与八大城市信标
+         * ============================================================================
+         */
+        function buildKoreaCountryMap(textures) {
+            buildTerrain(textures);
+
+            // 6. 八大核心城市 3D 发光光柱与微缩地标模型信标
+            Object.values(CITIES_DATA).forEach((city) => {
+                const beaconGroup = new THREE.Group();
+                beaconGroup.position.copy(city.mapPos);
+                beaconGroup.position.y = Math.max(city.mapPos.y, terrainHeightAt(city.mapPos.x, city.mapPos.z) - 0.15);
+
+                const isCapital = city.id === 'pyongyang';
+                const ringColor = isCapital ? 0xED1C27 : 0xF5C342;
+
+                // 地面脉冲底座环
+                const ring = new THREE.Mesh(
+                    new THREE.RingGeometry(isCapital ? 2.2 : 1.6, isCapital ? 3.2 : 2.4, 32),
+                    new THREE.MeshBasicMaterial({ color: ringColor, side: THREE.DoubleSide })
+                );
+                ring.rotation.x = -Math.PI / 2;
+                ring.position.y = 0.6;
+                beaconGroup.add(ring);
+
+                // 微缩城市建筑剪影与光柱
+                const pillarH = isCapital ? 9.5 : 6.5;
+                const pillar = new THREE.Mesh(
+                    new THREE.CylinderGeometry(0.45, 0.9, pillarH, 12),
+                    new THREE.MeshStandardMaterial({
+                        color: ringColor,
+                        emissive: ringColor,
+                        emissiveIntensity: 0.85,
+                        transparent: true,
+                        opacity: 0.88
+                    })
+                );
+                pillar.position.y = pillarH / 2;
+                pillar.userData.cityId = city.id;
+                cityBeaconMeshes.push(pillar);
+                beaconGroup.add(pillar);
+
+                // 顶部悬浮晶体标识
+                const gem = new THREE.Mesh(
+                    new THREE.OctahedronGeometry(isCapital ? 1.5 : 1.1, 0),
+                    new THREE.MeshStandardMaterial({
+                        color: 0xF5C342,
+                        emissive: 0xF5C342,
+                        emissiveIntensity: 0.7,
+                        metalness: 0.8,
+                        roughness: 0.2
+                    })
+                );
+                gem.position.y = pillarH + 2.0;
+                gem.userData.cityId = city.id;
+                cityBeaconMeshes.push(gem);
+                beaconGroup.add(gem);
+
+                // 扩大透明点击热区方便鼠标与触屏点击
+                const hitSphere = new THREE.Mesh(
+                    new THREE.SphereGeometry(4.2, 12, 12),
+                    new THREE.MeshBasicMaterial({ visible: false })
+                );
+                hitSphere.position.y = pillarH / 2 + 1;
+                hitSphere.userData.cityId = city.id;
+                cityBeaconMeshes.push(hitSphere);
+                beaconGroup.add(hitSphere);
+
+                countryMapGroup.add(beaconGroup);
+                cityAnchors[city.id] = beaconGroup.position.clone().add(new THREE.Vector3(0, pillarH + 4.2, 0));
+            });
+
+            scene.add(countryMapGroup);
+        }
+
+        /**
+         * ============================================================================
+         * 清理并动态生成指定城市的专属 3D 建筑场景
+         * ============================================================================
+         */
+        function clearCityScene() {
+            while (citySceneGroup.children.length > 0) {
+                citySceneGroup.remove(citySceneGroup.children[0]);
+            }
+            if (dynamicObjects.torchLight) {
+                scene.remove(dynamicObjects.torchLight);
+                dynamicObjects.torchLight = null;
+            }
+            dynamicObjects.torchFlame = null;
+            dynamicObjects.fountainParticles = [];
+            dynamicObjects.ryugyongEmissive = null;
+            dynamicObjects.riverMesh = null;
+            interactiveMeshes.length = 0;
+            for (const key in landmarkAnchors) delete landmarkAnchors[key];
+        }
+
+        function buildCitySceneById(cityId) {
+            clearCityScene();
+            const textures = sharedTextures;
+            const cityData = CITIES_DATA[cityId];
+            if (!cityData) return;
+
+            activeCityLandmarks = cityData.landmarks;
+            activeLandmarkOrder = Object.keys(activeCityLandmarks);
+
+            const M = makeCityMats(textures, cityId);
+            const { graniteMat, whiteMarbleMat, bronzeMat, blueTileRoofMat, redPillarMat, waterMat } = M;
+
+            // 城市通用大地基盘
+            const ground = new THREE.Mesh(new THREE.CylinderGeometry(140, 145, 4, 64), M.groundMat);
+            ground.position.y = -2.1;
+            ground.receiveShadow = true;
+            citySceneGroup.add(ground);
+
+            // ========================================================================
+            // 1. 平壤市专属 3D 建筑群
+            // ========================================================================
+            if (cityId === 'pyongyang') {
+                // 大同江水道
+                const river = new THREE.Mesh(new THREE.PlaneGeometry(34, 275), waterMat);
+                river.rotation.x = -Math.PI / 2;
+                river.rotation.z = -0.18;
+                river.position.set(14, 0.08, 0);
+                river.receiveShadow = true;
+                citySceneGroup.add(river);
+                dynamicObjects.riverMesh = river;
+
+                // 绫罗岛
+                const island = new THREE.Mesh(
+                    new THREE.CylinderGeometry(27, 29, 0.7, 36),
+                    M.grassMat
+                );
+                island.position.set(36, 0.25, 34);
+                citySceneGroup.add(island);
+
+                // 主体思想塔
+                const jucheGroup = new THREE.Group();
+                jucheGroup.position.set(24, 0, -10);
+                const base1 = new THREE.Mesh(new THREE.BoxGeometry(16, 2.2, 16), graniteMat);
+                base1.position.y = 1.1;
+                jucheGroup.add(base1);
+                const shaftGeo = new THREE.CylinderGeometry(2.05, 3.35, 44, 4);
+                shaftGeo.rotateY(Math.PI / 4);
+                const shaftMesh = new THREE.Mesh(shaftGeo, graniteMat);
+                shaftMesh.position.y = 27.4;
+                shaftMesh.castShadow = true;
+                shaftMesh.userData.landmarkId = 'juche';
+                interactiveMeshes.push(shaftMesh);
+                jucheGroup.add(shaftMesh);
+
+                const torchFlame = new THREE.Mesh(
+                    new THREE.ConeGeometry(2.3, 8.8, 16),
+                    new THREE.MeshStandardMaterial({
+                        color: 0xff3b1f,
+                        emissive: 0xff2200,
+                        emissiveIntensity: 1.6,
+                        transparent: true,
+                        opacity: 0.94
+                    })
+                );
+                torchFlame.position.y = 54;
+                torchFlame.userData.landmarkId = 'juche';
+                interactiveMeshes.push(torchFlame);
+                jucheGroup.add(torchFlame);
+                dynamicObjects.torchFlame = torchFlame;
+
+                const torchLight = new THREE.PointLight(0xff4518, 3.5, 95);
+                torchLight.position.set(24, 57, -10);
+                scene.add(torchLight);
+                dynamicObjects.torchLight = torchLight;
+
+                // 双喷泉
+                [-14, 14].forEach((fz) => {
+                    const pGeo = new THREE.BufferGeometry();
+                    const positions = new Float32Array(90 * 3);
+                    const velocities = [];
+                    for (let i = 0; i < 90; i++) {
+                        positions[i * 3] = 8 + (Math.random() - 0.5) * 1.2;
+                        positions[i * 3 + 1] = Math.random() * 24;
+                        positions[i * 3 + 2] = -10 + fz + (Math.random() - 0.5) * 1.2;
+                        velocities.push(0.25 + Math.random() * 0.35);
+                    }
+                    pGeo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+                    const points = new THREE.Points(pGeo, new THREE.PointsMaterial({ color: 0xe0f2fe, size: 0.75, transparent: true, opacity: 0.85 }));
+                    citySceneGroup.add(points);
+                    dynamicObjects.fountainParticles.push({ points, velocities });
+                });
+                citySceneGroup.add(jucheGroup);
+                landmarkAnchors.juche = new THREE.Vector3(24, 62, -10);
+
+                // 柳京饭店
+                const ryugyongGroup = new THREE.Group();
+                ryugyongGroup.position.set(-42, 0, -32);
+                const ryuGlassMat = M.makeGlass(isNight ? 1.15 : 0.15);
+                dynamicObjects.ryugyongEmissive = ryuGlassMat;
+
+                for (let i = 0; i < 3; i++) {
+                    const wingGroup = new THREE.Group();
+                    wingGroup.rotation.y = (i * Math.PI * 2) / 3;
+                    for (let l = 0; l < 7; l++) {
+                        const t = l / 7;
+                        const h = 11.2;
+                        const len = 24 * (1 - t * 0.72);
+                        const wid = 7.2 * (1 - t * 0.55);
+                        const seg = new THREE.Mesh(new THREE.BoxGeometry(wid, h, len), ryuGlassMat);
+                        seg.position.set(0, l * h + h / 2, len * 0.42);
+                        seg.rotation.x = -0.14;
+                        seg.castShadow = true;
+                        seg.userData.landmarkId = 'ryugyong';
+                        interactiveMeshes.push(seg);
+                        wingGroup.add(seg);
+                    }
+                    ryugyongGroup.add(wingGroup);
+                }
+                const apexCone = new THREE.Mesh(new THREE.ConeGeometry(5.6, 13, 6), ryuGlassMat);
+                apexCone.position.y = 83;
+                apexCone.userData.landmarkId = 'ryugyong';
+                interactiveMeshes.push(apexCone);
+                ryugyongGroup.add(apexCone);
+                citySceneGroup.add(ryugyongGroup);
+                landmarkAnchors.ryugyong = new THREE.Vector3(-42, 93, -32);
+
+                // 平壤凯旋门
+                const archGroup = new THREE.Group();
+                archGroup.position.set(-34, 0, 34);
+                [[-7.5, -4.5], [7.5, -4.5], [-7.5, 4.5], [7.5, 4.5]].forEach(([px, pz]) => {
+                    const pillar = new THREE.Mesh(new THREE.BoxGeometry(5.2, 18, 4.8), whiteMarbleMat);
+                    pillar.position.set(px, 9, pz);
+                    pillar.userData.landmarkId = 'arch';
+                    interactiveMeshes.push(pillar);
+                    archGroup.add(pillar);
+                });
+                const archLintel = new THREE.Mesh(new THREE.BoxGeometry(22, 6.2, 14.5), whiteMarbleMat);
+                archLintel.position.y = 19.5;
+                archLintel.userData.landmarkId = 'arch';
+                interactiveMeshes.push(archLintel);
+                archGroup.add(archLintel);
+                [23.4, 25.6, 27.8].forEach((ty, idx) => {
+                    const roof = new THREE.Mesh(new THREE.BoxGeometry(25.5 - idx * 4, 1.6, 17.5 - idx * 3), whiteMarbleMat);
+                    roof.position.y = ty;
+                    archGroup.add(roof);
+                });
+                citySceneGroup.add(archGroup);
+                landmarkAnchors.arch = new THREE.Vector3(-34, 31, 34);
+
+                // 千里马铜像
+                const chollimaGroup = new THREE.Group();
+                chollimaGroup.position.set(-6, 0, 38);
+                const cShaft = new THREE.Mesh(new THREE.BoxGeometry(5.2, 17, 7.6), whiteMarbleMat);
+                cShaft.position.y = 8.5;
+                cShaft.userData.landmarkId = 'chollima';
+                interactiveMeshes.push(cShaft);
+                chollimaGroup.add(cShaft);
+                const horseBody = new THREE.Mesh(new THREE.CylinderGeometry(1.1, 1.35, 5.8, 14), bronzeMat);
+                horseBody.position.set(0, 19.5, 0.5);
+                horseBody.rotation.set(Math.PI / 2 - 0.38, 0, 0);
+                horseBody.userData.landmarkId = 'chollima';
+                interactiveMeshes.push(horseBody);
+                chollimaGroup.add(horseBody);
+                [-1, 1].forEach((side) => {
+                    const wing = new THREE.Mesh(new THREE.BoxGeometry(5.2, 0.25, 2.4), bronzeMat);
+                    wing.position.set(side * 2.8, 20.5, 0.8);
+                    wing.rotation.z = side * 0.42;
+                    chollimaGroup.add(wing);
+                });
+                citySceneGroup.add(chollimaGroup);
+                landmarkAnchors.chollima = new THREE.Vector3(-6, 25, 38);
+
+                // 五一体育场
+                const maydayGroup = new THREE.Group();
+                maydayGroup.position.set(36, 0, 34);
+                const pitchMesh = new THREE.Mesh(
+                    new THREE.CircleGeometry(19.5, 48),
+                    M.pitchMat
+                );
+                pitchMesh.rotation.x = -Math.PI / 2;
+                pitchMesh.position.y = 0.6;
+                pitchMesh.userData.landmarkId = 'mayday';
+                interactiveMeshes.push(pitchMesh);
+                maydayGroup.add(pitchMesh);
+                for (let i = 0; i < 16; i++) {
+                    const angle = (i / 16) * Math.PI * 2;
+                    const arch = new THREE.Mesh(new THREE.TorusGeometry(6.8, 1.15, 12, 24, Math.PI), whiteMarbleMat);
+                    arch.position.set(Math.cos(angle) * 20.5, 3.2, Math.sin(angle) * 20.5);
+                    arch.rotation.y = -angle + Math.PI / 2;
+                    arch.rotation.x = 0.28;
+                    arch.userData.landmarkId = 'mayday';
+                    interactiveMeshes.push(arch);
+                    maydayGroup.add(arch);
+                }
+                citySceneGroup.add(maydayGroup);
+                landmarkAnchors.mayday = new THREE.Vector3(36, 13, 34);
+            }
+
+            // ========================================================================
+            // 2. 开城市专属 3D 建筑群（高丽成均馆博物馆 + 南大门 + 善竹桥）
+            // ========================================================================
+            else if (cityId === 'kaesong') {
+                // 穿城小溪
+                const stream = new THREE.Mesh(new THREE.PlaneGeometry(14, 240), waterMat);
+                stream.rotation.x = -Math.PI / 2;
+                stream.position.set(0, 0.08, 0);
+                citySceneGroup.add(stream);
+                dynamicObjects.riverMesh = stream;
+
+                // 高丽成均馆多进古殿阁群
+                const museumGroup = new THREE.Group();
+                museumGroup.position.set(-22, 0, -8);
+                [[-14, 0, 12], [10, 0, 14], [-2, -16, 16]].forEach(([hx, hz, hw]) => { const h = hall(M, hw, 9, 'koryo_museum', 4.5); h.position.set(hx, 0, hz); museumGroup.add(h); });
+                citySceneGroup.add(museumGroup);
+                landmarkAnchors.koryo_museum = new THREE.Vector3(-22, 13, -8);
+
+                // 开城南大门城楼
+                const gateGroup = new THREE.Group();
+                gateGroup.position.set(22, 0, 15);
+                [[-6.5, 0], [6.5, 0]].forEach(([px, pz]) => {
+                    const wall = new THREE.Mesh(new THREE.BoxGeometry(8, 10, 9), graniteMat);
+                    wall.position.set(px, 5, pz);
+                    wall.userData.landmarkId = 'namdaemun';
+                    interactiveMeshes.push(wall);
+                    gateGroup.add(wall);
+                });
+                const bridgeDeck = new THREE.Mesh(new THREE.BoxGeometry(22, 3.5, 9), graniteMat);
+                bridgeDeck.position.y = 8.5;
+                gateGroup.add(bridgeDeck);
+                const gt = hall(M, 17, 7, 'namdaemun', 3.2, null, 2); gt.position.y = 10.25; gateGroup.add(gt);
+                citySceneGroup.add(gateGroup);
+                landmarkAnchors.namdaemun = new THREE.Vector3(22, 20, 15);
+
+                // 善竹桥与双碑阁
+                const bridgeGroup = new THREE.Group();
+                bridgeGroup.position.set(0, 0, -28);
+                const stoneBridge = new THREE.Mesh(new THREE.BoxGeometry(18, 1.2, 4.5), graniteMat);
+                stoneBridge.position.y = 0.8;
+                stoneBridge.userData.landmarkId = 'sonjuk_bridge';
+                interactiveMeshes.push(stoneBridge);
+                bridgeGroup.add(stoneBridge);
+                [[-11, -4.5], [-11, 4.5]].forEach(([bx, bz]) => { const pv = hall(M, 2.4, 2.4, 'sonjuk_bridge', 2.6, null, 1); pv.position.set(bx, 0, bz); bridgeGroup.add(pv); });
+                citySceneGroup.add(bridgeGroup);
+                landmarkAnchors.sonjuk_bridge = new THREE.Vector3(0, 9, -28);
+            }
+
+            // ========================================================================
+            // 3. 南浦市专属 3D 建筑群（西海水闸大坝 + 南浦港）
+            // ========================================================================
+            else if (cityId === 'nampo') {
+                // 大片海域与江口
+                const sea = new THREE.Mesh(new THREE.PlaneGeometry(275, 275), waterMat);
+                sea.rotation.x = -Math.PI / 2;
+                sea.position.y = 0.08;
+                citySceneGroup.add(sea);
+                dynamicObjects.riverMesh = sea;
+
+                // 西海水闸跨海长坝
+                const damRoad = new THREE.Mesh(new THREE.BoxGeometry(180, 4.5, 10), graniteMat);
+                damRoad.position.set(0, 2.2, 0);
+                damRoad.userData.landmarkId = 'west_sea_barrage';
+                interactiveMeshes.push(damRoad);
+                citySceneGroup.add(damRoad);
+
+                for (let x = -65; x <= 65; x += 13) {
+                    const sluiceTower = new THREE.Mesh(new THREE.BoxGeometry(3.2, 13, 12), whiteMarbleMat);
+                    sluiceTower.position.set(x, 6.5, 0);
+                    sluiceTower.userData.landmarkId = 'west_sea_barrage';
+                    interactiveMeshes.push(sluiceTower);
+                    citySceneGroup.add(sluiceTower);
+                }
+                // 中央纪念塔
+                const monument = new THREE.Mesh(new THREE.ConeGeometry(3.5, 24, 4), whiteMarbleMat);
+                monument.position.set(0, 16, 0);
+                monument.userData.landmarkId = 'west_sea_barrage';
+                interactiveMeshes.push(monument);
+                citySceneGroup.add(monument);
+                landmarkAnchors.west_sea_barrage = new THREE.Vector3(0, 29, 0);
+
+                // 南浦港码头与起重机群
+                const pier = new THREE.Mesh(new THREE.BoxGeometry(55, 3, 28), graniteMat);
+                pier.position.set(-28, 1.5, 26);
+                citySceneGroup.add(pier);
+                [-40, -28, -16].forEach((cx) => {
+                    const crane = new THREE.Mesh(new THREE.BoxGeometry(2.2, 20, 2.2), redPillarMat);
+                    crane.position.set(cx, 11.5, 18);
+                    crane.userData.landmarkId = 'nampo_port';
+                    interactiveMeshes.push(crane);
+                    citySceneGroup.add(crane);
+                    const boom = new THREE.Mesh(new THREE.BoxGeometry(1.6, 1.6, 18), whiteMarbleMat);
+                    boom.position.set(cx, 20, 12);
+                    citySceneGroup.add(boom);
+                });
+                landmarkAnchors.nampo_port = new THREE.Vector3(-28, 24, 20);
+            }
+
+            // ========================================================================
+            // 4. 元山市专属 3D 建筑群（葛麻海岸旅游区 + 松涛园夏令营）
+            // ========================================================================
+            else if (cityId === 'wonsan') {
+                // 蔚蓝东海与金色沙滩
+                const sea = new THREE.Mesh(new THREE.PlaneGeometry(275, 140), waterMat);
+                sea.rotation.x = -Math.PI / 2;
+                sea.position.set(0, 0.08, -65);
+                citySceneGroup.add(sea);
+                dynamicObjects.riverMesh = sea;
+
+                const beach = new THREE.Mesh(
+                    new THREE.BoxGeometry(275, 0.8, 36),
+                    M.sandMat
+                );
+                beach.position.set(0, 0.4, 5);
+                citySceneGroup.add(beach);
+
+                // 葛麻海岸现代酒店群
+                const hotelColors = [0xf8fafc, 0xbae6fd, 0xfecdd3, 0xfef08a, 0xd9f99d];
+                for (let i = 0; i < 6; i++) {
+                    const h = 18 + (i % 3) * 8;
+                    const hotel = makeTower(10, h, 8, M.facadeMat(hotelColors[i % hotelColors.length], h), M); hotel.position.set(-10 + i * 14, 0, 22); tag(hotel, 'kalma_resort'); citySceneGroup.add(hotel);
+                }
+                landmarkAnchors.kalma_resort = new THREE.Vector3(24, 34, 22);
+
+                // 松涛园少年团帆船主楼
+                const campSail = new THREE.Mesh(new THREE.ConeGeometry(11, 22, 3), whiteMarbleMat);
+                campSail.position.set(-34, 11, 24);
+                campSail.userData.landmarkId = 'songdowon';
+                interactiveMeshes.push(campSail);
+                citySceneGroup.add(campSail);
+                landmarkAnchors.songdowon = new THREE.Vector3(-34, 24, 24);
+            }
+
+            // ========================================================================
+            // 5. 咸兴市专属 3D 建筑群（咸兴大剧院 + 咸兴本宫）
+            // ========================================================================
+            else if (cityId === 'hamhung') {
+                const theatreGroup = new THREE.Group();
+                theatreGroup.position.set(-14, 0, -6);
+                theatreGroup.add(hall(M, 34, 24, 'hamhung_theatre', 9, whiteMarbleMat, 2));
+                citySceneGroup.add(theatreGroup);
+                landmarkAnchors.hamhung_theatre = new THREE.Vector3(-14, 23, -6);
+
+                const bonkungGroup = new THREE.Group();
+                bonkungGroup.position.set(26, 0, 16);
+                bonkungGroup.add(hall(M, 18, 12, 'hamhung_bonkung', 5, null, 2));
+                citySceneGroup.add(bonkungGroup);
+                landmarkAnchors.hamhung_bonkung = new THREE.Vector3(26, 13, 16);
+            }
+
+            // ========================================================================
+            // 6. 清津市专属 3D 建筑群（清津东港与钢铁工业高炉）
+            // ========================================================================
+            else if (cityId === 'chongjin') {
+                const sea = new THREE.Mesh(new THREE.PlaneGeometry(275, 140), waterMat);
+                sea.rotation.x = -Math.PI / 2;
+                sea.position.set(0, 0.08, 60);
+                citySceneGroup.add(sea);
+                dynamicObjects.riverMesh = sea;
+
+                for (let i = -2; i <= 2; i++) {
+                    const furnace = new THREE.Mesh(
+                        new THREE.CylinderGeometry(3.2, 4.5, 28, 16),
+                        M.steelMat(0x9aa3ae)
+                    );
+                    furnace.position.set(i * 14, 14, -18);
+                    furnace.userData.landmarkId = 'chongjin_port';
+                    interactiveMeshes.push(furnace);
+                    citySceneGroup.add(furnace);
+                }
+                const lighthouse = new THREE.Mesh(new THREE.CylinderGeometry(1.2, 2.5, 22, 16), whiteMarbleMat);
+                lighthouse.position.set(0, 11, 20);
+                lighthouse.userData.landmarkId = 'chongjin_port';
+                interactiveMeshes.push(lighthouse);
+                citySceneGroup.add(lighthouse);
+                landmarkAnchors.chongjin_port = new THREE.Vector3(0, 30, -10);
+            }
+
+            // ========================================================================
+            // 7. 新义州市专属 3D 建筑群（鸭绿江中朝友谊桥与滨江新城）
+            // ========================================================================
+            else if (cityId === 'sinuiju') {
+                const river = new THREE.Mesh(new THREE.PlaneGeometry(275, 56), waterMat);
+                river.rotation.x = -Math.PI / 2;
+                river.position.set(0, 0.08, -25);
+                citySceneGroup.add(river);
+                dynamicObjects.riverMesh = river;
+
+                const bridge = yaluBridge(M); bridge.position.set(0, 0, -25); bridge.rotation.y = Math.PI / 2; citySceneGroup.add(bridge);
+
+                [-24, -10, 12, 26].forEach((bx, idx) => {
+                    const tw = makeTower(8, 22 + idx * 5, 8, M.facadeMat(0xffffff, 22 + idx * 5), M); tw.position.set(bx, 0, 22); tag(tw, 'yalu_bridge'); citySceneGroup.add(tw);
+                });
+                landmarkAnchors.yalu_bridge = new THREE.Vector3(0, 26, -25);
+            }
+
+            // ========================================================================
+            // 8. 三池渊市·白头山专属 3D 建筑群（白头山天池 + 三池渊彩色坡顶小镇）
+            // ========================================================================
+            else if (cityId === 'samjiyon') {
+                // 白头山环状雪峰与中央天池
+                const lake = new THREE.Mesh(new THREE.CircleGeometry(22, 48), waterMat);
+                lake.rotation.x = -Math.PI / 2;
+                lake.position.set(-14, 14, -12);
+                lake.userData.landmarkId = 'paektu_heaven_lake';
+                interactiveMeshes.push(lake);
+                citySceneGroup.add(lake);
+
+                for (let i = 0; i < 12; i++) {
+                    const angle = (i / 12) * Math.PI * 2;
+                    const peakH = 22 + (i % 3) * 5;
+                    const peak = new THREE.Mesh(
+                        makePeakGeometry(13, peakH),
+                        M.peakMat
+                    );
+                    peak.position.set(-14 + Math.cos(angle) * 26, peakH / 2, -12 + Math.sin(angle) * 26);
+                    peak.userData.landmarkId = 'paektu_heaven_lake';
+                    interactiveMeshes.push(peak);
+                    citySceneGroup.add(peak);
+                }
+                landmarkAnchors.paektu_heaven_lake = new THREE.Vector3(-14, 30, -12);
+
+                // 三池渊彩色坡屋顶高山小镇
+                const roofPalette = [0xED1C27, 0x024FA2, 0x15803d, 0xd97706];
+                for (let i = 0; i < 8; i++) {
+                    const cx = 14 + (i % 4) * 10;
+                    const cz = 16 + Math.floor(i / 4) * 12;
+                    const house = new THREE.Mesh(new THREE.BoxGeometry(6.5, 5, 5.5), whiteMarbleMat);
+                    house.position.set(cx, 2.5, cz);
+                    house.userData.landmarkId = 'samjiyon_town';
+                    interactiveMeshes.push(house);
+                    citySceneGroup.add(house);
+
+                    const steepRoof = new THREE.Mesh(
+                        roofGeo(6.5, 5.5, 4, .7, 0, .3),
+                        M.roofMat(roofPalette[i % roofPalette.length])
+                    );
+                    
+                    steepRoof.position.set(cx, 5, cz);
+                    steepRoof.userData.landmarkId = 'samjiyon_town';
+                    interactiveMeshes.push(steepRoof);
+                    citySceneGroup.add(steepRoof);
+                }
+                landmarkAnchors.samjiyon_town = new THREE.Vector3(28, 15, 22);
+            }
+
+            scene.add(citySceneGroup);
+        }
+
+        /**
+         * ============================================================================
+         * 创建 3D 空间投影浮动标签（支持全境城市标签 & 城市内建筑标签）
+         * ============================================================================
+         */
+        function createFloatingTags() {
+            const tagsLayer = document.getElementById('tags-layer');
+            tagsLayer.innerHTML = '';
+
+            if (viewMode === 'country') {
+                Object.values(CITIES_DATA).forEach((city) => {
+                    const tag = document.createElement('div');
+                    tag.className = 'landmark-tag flex flex-col items-center';
+                    tag.id = `city-tag-${city.id}`;
+                    const isCap = city.id === 'pyongyang';
+                    tag.innerHTML = `
+                        <div class="glass-panel px-2.5 py-1 rounded-full border ${isCap ? 'border-[#ED1C27] bg-[#ED1C27]/45' : 'border-[#F5C342]/75'} text-[11px] font-bold text-white whitespace-nowrap mb-1 flex items-center gap-1.5 shadow-lg">
+                            <span class="text-[#F5C342]">${isCap ? '★' : '✦'}</span>
+                            <span>${city.name}</span>
+                        </div>
+                        <div class="tag-dot"></div>
+                    `;
+                    tag.addEventListener('click', (e) => {
+                        e.stopPropagation();
+                        enterCity(city.id);
+                    });
+                    tagsLayer.appendChild(tag);
+                });
+            } else if (viewMode === 'city') {
+                Object.values(activeCityLandmarks).forEach((item) => {
+                    const tag = document.createElement('div');
+                    tag.className = 'landmark-tag flex flex-col items-center';
+                    tag.id = `tag-${item.id}`;
+                    tag.innerHTML = `
+                        <div class="glass-panel px-2.5 py-1 rounded-full border border-[#F5C342]/70 text-[11px] font-bold text-white whitespace-nowrap mb-1 flex items-center gap-1.5 shadow-lg">
+                            <span class="text-[#F5C342]">✦</span>
+                            <span>${item.name}</span>
+                        </div>
+                        <div class="tag-dot"></div>
+                    `;
+                    tag.addEventListener('click', (e) => {
+                        e.stopPropagation();
+                        focusLandmark(item.id);
+                    });
+                    tagsLayer.appendChild(tag);
+                });
+            }
+        }
+
+        function updateFloatingTags() {
+            const width = window.innerWidth;
+            const height = window.innerHeight;
+
+            if (viewMode === 'country') {
+                Object.values(CITIES_DATA).forEach((city) => {
+                    const tagEl = document.getElementById(`city-tag-${city.id}`);
+                    if (!tagEl || !cityAnchors[city.id]) return;
+
+                    const anchor = cityAnchors[city.id].clone();
+                    anchor.project(camera);
+                    if (anchor.z > 1) {
+                        tagEl.style.opacity = '0';
+                        tagEl.style.pointerEvents = 'none';
+                    } else {
+                        const x = (anchor.x * 0.5 + 0.5) * width;
+                        const y = (-anchor.y * 0.5 + 0.5) * height;
+                        tagEl.style.left = `${x}px`;
+                        tagEl.style.top = `${y}px`;
+                        tagEl.style.opacity = '1';
+                        tagEl.style.pointerEvents = 'auto';
+                    }
+                });
+            } else if (viewMode === 'city') {
+                Object.values(activeCityLandmarks).forEach((item) => {
+                    const tagEl = document.getElementById(`tag-${item.id}`);
+                    if (!tagEl || !landmarkAnchors[item.id]) return;
+
+                    const anchor = landmarkAnchors[item.id].clone();
+                    anchor.project(camera);
+                    if (anchor.z > 1) {
+                        tagEl.style.opacity = '0';
+                        tagEl.style.pointerEvents = 'none';
+                    } else {
+                        const x = (anchor.x * 0.5 + 0.5) * width;
+                        const y = (-anchor.y * 0.5 + 0.5) * height;
+                        tagEl.style.left = `${x}px`;
+                        tagEl.style.top = `${y}px`;
+                        tagEl.style.opacity = '1';
+                        tagEl.style.pointerEvents = 'auto';
+                    }
+                });
+            }
+        }
+
+        /**
+         * ============================================================================
+         * 视图切换：进入具体城市 3D 场景 / 返回朝鲜全境地图
+         * ============================================================================
+         */
+        function enterCity(cityId) {
+            const cityData = CITIES_DATA[cityId];
+            if (!cityData) return;
+
+            viewMode = 'city';
+            currentCityId = cityId;
+            activeLandmarkId = null;
+
+            countryMapGroup.visible = false;
+            importedModelGroup.visible = false;
+            citySceneGroup.visible = true;
+
+            buildCitySceneById(cityId);
+            createFloatingTags();
+
+            // 更新顶部标题与返回按钮
+            document.getElementById('header-main-title').textContent = `${cityData.name} · 3D 城市建筑巡礼`;
+            document.getElementById('header-mode-badge').textContent = cityData.enName;
+            document.getElementById('btn-back-map').classList.remove('hidden');
+            document.getElementById('btn-restore-city').classList.add('hidden');
+
+            // 切换底部栏为当前城市地标导览
+            document.getElementById('city-selector-bar').classList.add('hidden');
+            const lmBar = document.getElementById('landmark-selector-bar');
+            lmBar.classList.remove('hidden');
+            lmBar.innerHTML = `<span class="text-[11px] font-bold text-[#F5C342] px-2 shrink-0 hidden sm:inline">${cityData.name}地标：</span>` +
+                Object.values(activeCityLandmarks).map(lm => `
+                    <button data-landmark="${lm.id}" class="landmark-nav-btn btn-gold-glow px-3 py-1.5 rounded-xl text-xs font-medium bg-white/5 border border-white/10 text-white shrink-0 cursor-pointer">
+                        🏛️ ${lm.name}
+                    </button>
+                `).join('');
+
+            lmBar.querySelectorAll('.landmark-nav-btn').forEach(btn => {
+                btn.addEventListener('click', () => {
+                    isAutoTour = false;
+                    document.getElementById('btn-tour').classList.remove('active');
+                    document.getElementById('text-tour').textContent = '自动巡游';
+                    focusLandmark(btn.dataset.landmark);
+                });
+            });
+
+            // 默认聚焦该城市的第一个核心地标
+            const firstLandmarkId = activeLandmarkOrder[0];
+            if (firstLandmarkId) {
+                focusLandmark(firstLandmarkId);
+            }
+            showToast(`已抵达 ${cityData.name}（${cityData.region}）`);
+        }
+
+        function returnToCountryMap() {
+            viewMode = 'country';
+            currentCityId = null;
+            activeLandmarkId = null;
+            isAutoTour = false;
+
+            document.getElementById('btn-tour').classList.remove('active');
+            document.getElementById('text-tour').textContent = '自动巡游';
+
+            clearCityScene();
+            citySceneGroup.visible = false;
+            importedModelGroup.visible = false;
+            countryMapGroup.visible = true;
+
+            createFloatingTags();
+
+            document.getElementById('header-main-title').textContent = '朝鲜全境 · 3D 立体巡礼';
+            document.getElementById('header-mode-badge').textContent = '全境沙盘模式';
+            document.getElementById('btn-back-map').classList.add('hidden');
+            document.getElementById('btn-restore-city').classList.add('hidden');
+            document.getElementById('landmark-card').classList.add('slide-hidden-right');
+
+            document.getElementById('landmark-selector-bar').classList.add('hidden');
+            document.getElementById('city-selector-bar').classList.remove('hidden');
+
+            desiredTheta = 0.25;
+            desiredPhi = 0.88;
+            desiredRadius = 185;
+            desiredLookAt.set(0, 6, 0);
+            isAnimatingCamera = true;
+            showToast('已返回朝鲜全境 3D 立体地图');
+        }
+
+        /**
+         * ============================================================================
+         * 聚焦地标与相机平滑飞行
+         * ============================================================================
+         */
+        function focusLandmark(id) {
+            const data = activeCityLandmarks[id];
+            if (!data) return;
+
+            activeLandmarkId = id;
+            desiredTheta = data.camPos.theta;
+            desiredPhi = data.camPos.phi;
+            desiredRadius = data.camPos.radius;
+            desiredLookAt.copy(data.lookAt);
+            isAnimatingCamera = true;
+
+            // 更新右侧地标档案卡片
+            document.getElementById('card-badge').textContent = data.badge;
+            document.getElementById('card-title').textContent = data.name;
+            document.getElementById('card-subtitle').textContent = data.subtitle;
+            document.getElementById('card-stat-1').textContent = data.stat1;
+            document.getElementById('card-stat-2').textContent = data.stat2;
+            document.getElementById('card-stat-3').textContent = data.stat3;
+            document.getElementById('card-desc').textContent = data.desc;
+
+            const highlightsUl = document.getElementById('card-highlights');
+            highlightsUl.innerHTML = data.highlights.map(h => `<li>${h}</li>`).join('');
+
+            document.getElementById('landmark-card').classList.remove('slide-hidden-right');
+
+            // 高亮底部导航按钮
+            document.querySelectorAll('.landmark-nav-btn').forEach(btn => {
+                btn.classList.toggle('active', btn.dataset.landmark === id);
+            });
+        }
+
+        function resetOverview() {
+            if (viewMode === 'country') {
+                desiredTheta = 0.25;
+                desiredPhi = 0.88;
+                desiredRadius = 185;
+                desiredLookAt.set(0, 6, 0);
+                isAnimatingCamera = true;
+            } else {
+                activeLandmarkId = null;
+                desiredTheta = 0.52;
+                desiredPhi = 1.02;
+                desiredRadius = 145;
+                desiredLookAt.set(0, 16, 0);
+                isAnimatingCamera = true;
+                document.getElementById('landmark-card').classList.add('slide-hidden-right');
+                document.querySelectorAll('.landmark-nav-btn').forEach(btn => btn.classList.remove('active'));
+            }
+        }
+
+        function spawnFirework() {
+            if (!isNight || !citySceneGroup.visible) return;
+            const colors = [0xED1C27, 0xF5C342, 0x38bdf8, 0xffffff];
+            const color = colors[Math.floor(Math.random() * colors.length)];
+            const origin = new THREE.Vector3(
+                (Math.random() - 0.5) * 80,
+                55 + Math.random() * 35,
+                (Math.random() - 0.5) * 80
+            );
+
+            const count = 65;
+            const geo = new THREE.BufferGeometry();
+            const pos = new Float32Array(count * 3);
+            const vels = [];
+
+            for (let i = 0; i < count; i++) {
+                pos[i * 3] = origin.x;
+                pos[i * 3 + 1] = origin.y;
+                pos[i * 3 + 2] = origin.z;
+
+                const theta = Math.random() * Math.PI * 2;
+                const phi = Math.acos(2 * Math.random() - 1);
+                const speed = 0.35 + Math.random() * 0.55;
+                vels.push(new THREE.Vector3(
+                    Math.sin(phi) * Math.cos(theta) * speed,
+                    Math.cos(phi) * speed,
+                    Math.sin(phi) * Math.sin(theta) * speed
+                ));
+            }
+            geo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+            const mat = new THREE.PointsMaterial({ color, size: 1.4, transparent: true, opacity: 1 });
+            const points = new THREE.Points(geo, mat);
+            scene.add(points);
+            dynamicObjects.fireworks.push({ points, vels, life: 1.0 });
+        }
+
+        /**
+         * ============================================================================
+         * 昼夜光影模式切换（璀璨夜景 / 晴空白昼）
+         * ============================================================================
+         */
+        function toggleDayNight() {
+            isNight = !isNight;
+            scene.environment = isNight ? sharedTextures.envNight : sharedTextures.envDay;
+            const iconEl = document.getElementById('icon-day-night');
+            const textEl = document.getElementById('text-day-night');
+
+            if (isNight) {
+                scene.background = new THREE.Color(0x050b18);
+                scene.fog.color.setHex(0x050b18);
+                dynamicObjects.ambientLight.intensity = 0.25;
+                dynamicObjects.hemiLight.intensity = 0.3;
+                dynamicObjects.dirLight.color.setHex(0x8ab4f8);
+                dynamicObjects.dirLight.intensity = 0.65;
+                if (dynamicObjects.stars) dynamicObjects.stars.visible = true;
+                if (dynamicObjects.torchLight) dynamicObjects.torchLight.intensity = 3.5;
+                if (dynamicObjects.ryugyongEmissive) dynamicObjects.ryugyongEmissive.emissiveIntensity = 1.15;
+                iconEl.textContent = '🌙';
+                textEl.textContent = '璀璨夜景';
+                showToast('已切换至璀璨夜景模式');
+            } else {
+                scene.background = new THREE.Color(0x7dd3fc);
+                scene.fog.color.setHex(0xbae6fd);
+                dynamicObjects.ambientLight.intensity = 0.3;
+                dynamicObjects.hemiLight.intensity = 0.4;
+                dynamicObjects.dirLight.color.setHex(0xfffbeb);
+                dynamicObjects.dirLight.intensity = 1.45;
+                if (dynamicObjects.stars) dynamicObjects.stars.visible = false;
+                if (dynamicObjects.torchLight) dynamicObjects.torchLight.intensity = 0.4;
+                if (dynamicObjects.ryugyongEmissive) dynamicObjects.ryugyongEmissive.emissiveIntensity = 0.12;
+                iconEl.textContent = '☀️';
+                textEl.textContent = '晴空白昼';
+                showToast('已切换至晴空白昼模式');
+            }
+        }
+
+        /**
+         * ============================================================================
+         * 支持本地高精度 .GLB / .GLTF 3D 模型导入与自动居中缩放
+         * ============================================================================
+         */
+        function loadExternalGLBFile(file) {
+            if (!file) return;
+            const url = URL.createObjectURL(file);
+            showToast(`正在解析高精度 3D 模型：${file.name}...`);
+
+            const loader = new THREE.GLTFLoader();
+            const dracoLoader = new THREE.DRACOLoader();
+            dracoLoader.setDecoderPath('https://www.gstatic.com/draco/versioned/decoders/1.4.1/');
+            loader.setDRACOLoader(dracoLoader);
+
+            loader.load(
+                url,
+                (gltf) => {
+                    while (importedModelGroup.children.length > 0) {
+                        importedModelGroup.remove(importedModelGroup.children[0]);
+                    }
+
+                    const model = gltf.scene;
+                    const box = new THREE.Box3().setFromObject(model);
+                    const size = box.getSize(new THREE.Vector3());
+                    const center = box.getCenter(new THREE.Vector3());
+                    const maxDim = Math.max(size.x, size.y, size.z) || 1;
+                    const scale = 65 / maxDim;
+
+                    model.scale.setScalar(scale);
+                    model.position.sub(center.multiplyScalar(scale));
+                    model.position.y += (size.y * scale) / 2;
+
+                    model.traverse((child) => {
+                        if (child.isMesh) {
+                            child.castShadow = true;
+                            child.receiveShadow = true;
+                        }
+                    });
+
+                    importedModelGroup.add(model);
+                    importedModelGroup.visible = true;
+                    countryMapGroup.visible = false;
+                    citySceneGroup.visible = false;
+                    viewMode = 'glb';
+                    createFloatingTags();
+
+                    document.getElementById('btn-restore-city').classList.remove('hidden');
+                    document.getElementById('btn-back-map').classList.remove('hidden');
+                    document.getElementById('landmark-card').classList.add('slide-hidden-right');
+
+                    desiredTheta = 0.5;
+                    desiredPhi = 1.05;
+                    desiredRadius = 90;
+                    desiredLookAt.set(0, (size.y * scale) * 0.45, 0);
+                    isAnimatingCamera = true;
+
+                    showToast(`已成功加载高精度模型：${file.name}`);
+                    URL.revokeObjectURL(url);
+                },
+                undefined,
+                (err) => {
+                    console.error(err);
+                    showToast('模型加载失败，请确认文件为有效的 .glb 或 .gltf 格式');
+                    URL.revokeObjectURL(url);
+                }
+            );
+        }
+
+        function restorePyongyangCity() {
+            while (importedModelGroup.children.length > 0) {
+                importedModelGroup.remove(importedModelGroup.children[0]);
+            }
+            returnToCountryMap();
+        }
+
+        /**
+         * ============================================================================
+         * 文化画卷数字滚动动画与交互事件绑定
+         * ============================================================================
+         */
+        function animateCounters() {
+            document.querySelectorAll('.counter-num').forEach((el) => {
+                const target = parseInt(el.dataset.target, 10);
+                let current = 0;
+                const step = Math.max(1, Math.ceil(target / 45));
+                const timer = setInterval(() => {
+                    current += step;
+                    if (current >= target) {
+                        current = target;
+                        clearInterval(timer);
+                    }
+                    el.textContent = current.toLocaleString();
+                }, 22);
+            });
+        }
+
+        function bindUIEvents() {
+            const container = document.getElementById('canvas-container');
+            const raycaster = new THREE.Raycaster();
+            const mouse = new THREE.Vector2();
+            let pointerDownPos = { x: 0, y: 0 };
+
+            // 鼠标与触摸轨道旋转
+            container.addEventListener('pointerdown', (e) => {
+                isDragging = true;
+                isAnimatingCamera = false;
+                prevMouse = { x: e.clientX, y: e.clientY };
+                pointerDownPos = { x: e.clientX, y: e.clientY };
+            });
+
+            window.addEventListener('pointermove', (e) => {
+                if (!isDragging) return;
+                const dx = e.clientX - prevMouse.x;
+                const dy = e.clientY - prevMouse.y;
+                prevMouse = { x: e.clientX, y: e.clientY };
+
+                camTheta -= dx * 0.0065;
+                camPhi = Math.max(0.22, Math.min(1.46, camPhi - dy * 0.0065));
+                desiredTheta = camTheta;
+                desiredPhi = camPhi;
+            });
+
+            window.addEventListener('pointerup', (e) => {
+                if (!isDragging) return;
+                isDragging = false;
+
+                // 点击拾取 3D 城市信标或具体建筑
+                const moveDist = Math.hypot(e.clientX - pointerDownPos.x, e.clientY - pointerDownPos.y);
+                if (moveDist < 6) {
+                    mouse.x = (e.clientX / window.innerWidth) * 2 - 1;
+                    mouse.y = -(e.clientY / window.innerHeight) * 2 + 1;
+                    raycaster.setFromCamera(mouse, camera);
+
+                    if (viewMode === 'country') {
+                        const cityHits = raycaster.intersectObjects(cityBeaconMeshes, false);
+                        if (cityHits.length > 0 && cityHits[0].object.userData.cityId) {
+                            enterCity(cityHits[0].object.userData.cityId);
+                        }
+                    } else if (viewMode === 'city') {
+                        const hits = raycaster.intersectObjects(interactiveMeshes, false);
+                        if (hits.length > 0 && hits[0].object.userData.landmarkId) {
+                            focusLandmark(hits[0].object.userData.landmarkId);
+                        }
+                    }
+                }
+            });
+
+            // 滚轮缩放
+            container.addEventListener('wheel', (e) => {
+                e.preventDefault();
+                isAnimatingCamera = false;
+                camRadius = Math.max(28, Math.min(260, camRadius + e.deltaY * 0.08));
+                desiredRadius = camRadius;
+            }, { passive: false });
+
+            // 底部朝鲜全境城市导览按钮
+            document.querySelectorAll('.city-nav-btn').forEach((btn) => {
+                btn.addEventListener('click', () => {
+                    enterCity(btn.dataset.city);
+                });
+            });
+
+            // 返回朝鲜全境地图按钮
+            document.getElementById('btn-back-map').addEventListener('click', returnToCountryMap);
+
+            // 上一个 / 下一个地标切换
+            document.getElementById('btn-prev-landmark').addEventListener('click', () => {
+                if (!activeLandmarkOrder.length) return;
+                const idx = activeLandmarkOrder.indexOf(activeLandmarkId);
+                const prevIdx = (idx - 1 + activeLandmarkOrder.length) % activeLandmarkOrder.length;
+                focusLandmark(activeLandmarkOrder[prevIdx]);
+            });
+
+            document.getElementById('btn-next-landmark').addEventListener('click', () => {
+                if (!activeLandmarkOrder.length) return;
+                const idx = activeLandmarkOrder.indexOf(activeLandmarkId);
+                const nextIdx = (idx + 1) % activeLandmarkOrder.length;
+                focusLandmark(activeLandmarkOrder[nextIdx]);
+            });
+
+            document.getElementById('btn-close-card').addEventListener('click', () => {
+                document.getElementById('landmark-card').classList.add('slide-hidden-right');
+            });
+
+            // 昼夜切换
+            document.getElementById('btn-day-night').addEventListener('click', toggleDayNight);
+
+            // 自动巡游（全境模式下巡游八大城市，城市模式下巡游城内地标）
+            document.getElementById('btn-tour').addEventListener('click', () => {
+                isAutoTour = !isAutoTour;
+                const btn = document.getElementById('btn-tour');
+                const text = document.getElementById('text-tour');
+                if (isAutoTour) {
+                    btn.classList.add('active');
+                    text.textContent = '巡游中...';
+                    tourIndex = 0;
+                    tourTimer = 0;
+                    if (viewMode === 'country') {
+                        enterCity(CITY_ORDER[0]);
+                        isAutoTour = true;
+                        btn.classList.add('active');
+                        text.textContent = '巡游中...';
+                        showToast('已开启朝鲜八大核心城市自动巡游');
+                    } else if (activeLandmarkOrder.length > 0) {
+                        focusLandmark(activeLandmarkOrder[0]);
+                        showToast('已开启当前城市地标自动巡游');
+                    }
+                } else {
+                    btn.classList.remove('active');
+                    text.textContent = '自动巡游';
+                    showToast('已暂停自动巡游');
+                }
+            });
+
+            // 重置视角
+            document.getElementById('btn-reset').addEventListener('click', () => {
+                isAutoTour = false;
+                document.getElementById('btn-tour').classList.remove('active');
+                document.getElementById('text-tour').textContent = '自动巡游';
+                resetOverview();
+            });
+
+            // 文化画卷抽屉
+            document.getElementById('btn-culture').addEventListener('click', () => {
+                document.getElementById('culture-drawer').classList.remove('slide-hidden-bottom');
+                animateCounters();
+            });
+
+            document.getElementById('btn-close-culture').addEventListener('click', () => {
+                document.getElementById('culture-drawer').classList.add('slide-hidden-bottom');
+            });
+
+            document.querySelectorAll('.culture-tab').forEach((tab) => {
+                tab.addEventListener('click', () => {
+                    document.querySelectorAll('.culture-tab').forEach((t) => {
+                        t.classList.remove('active', 'border-[#F5C342]', 'text-[#F5C342]', 'bg-white/10');
+                        t.classList.add('border-transparent', 'text-slate-300');
+                    });
+                    tab.classList.add('active', 'border-[#F5C342]', 'text-[#F5C342]', 'bg-white/10');
+                    tab.classList.remove('border-transparent', 'text-slate-300');
+
+                    const targetId = `tab-${tab.dataset.tab}`;
+                    document.querySelectorAll('.culture-tab-content').forEach((content) => {
+                        content.classList.toggle('hidden', content.id !== targetId);
+                    });
+                });
+            });
+
+            // 导入本地 .GLB 模型按钮与拖放支持
+            const fileInput = document.getElementById('glb-file-input');
+            document.getElementById('btn-import-glb').addEventListener('click', () => fileInput.click());
+            fileInput.addEventListener('change', (e) => {
+                if (e.target.files && e.target.files[0]) {
+                    loadExternalGLBFile(e.target.files[0]);
+                }
+            });
+
+            document.getElementById('btn-restore-city').addEventListener('click', restorePyongyangCity);
+
+            const dropOverlay = document.getElementById('drop-zone-overlay');
+            window.addEventListener('dragover', (e) => {
+                e.preventDefault();
+                dropOverlay.classList.remove('opacity-0');
+            });
+            window.addEventListener('dragleave', (e) => {
+                if (e.relatedTarget === null) dropOverlay.classList.add('opacity-0');
+            });
+            window.addEventListener('drop', (e) => {
+                e.preventDefault();
+                dropOverlay.classList.add('opacity-0');
+                if (e.dataTransfer.files && e.dataTransfer.files[0]) {
+                    loadExternalGLBFile(e.dataTransfer.files[0]);
+                }
+            });
+
+            // 窗口自适应
+            window.addEventListener('resize', () => {
+                camera.aspect = window.innerWidth / window.innerHeight;
+                camera.updateProjectionMatrix();
+                renderer.setSize(window.innerWidth, window.innerHeight);
+            });
+        }
+
+        /**
+         * ============================================================================
+         * 主渲染与动画循环
+         * ============================================================================
+         */
+        let clock = new THREE.Clock();
+
+        function animate() {
+            requestAnimationFrame(animate);
+            const delta = clock.getDelta();
+            const elapsed = clock.getElapsedTime();
+
+            // 自动巡游定时切换
+            if (isAutoTour && viewMode === 'city' && activeLandmarkOrder.length > 0) {
+                tourTimer += delta;
+                if (tourTimer >= 5.2) {
+                    tourTimer = 0;
+                    tourIndex++;
+                    if (tourIndex < activeLandmarkOrder.length) {
+                        focusLandmark(activeLandmarkOrder[tourIndex]);
+                    } else {
+                        // 切换到下一个城市继续巡游
+                        const nextCityIdx = (CITY_ORDER.indexOf(currentCityId) + 1) % CITY_ORDER.length;
+                        tourIndex = 0;
+                        enterCity(CITY_ORDER[nextCityIdx]);
+                        isAutoTour = true;
+                        document.getElementById('btn-tour').classList.add('active');
+                        document.getElementById('text-tour').textContent = '巡游中...';
+                    }
+                }
+            }
+
+            // 旋转全境地图城市信标晶体
+            if (viewMode === 'country') {
+                cityBeaconMeshes.forEach((m) => {
+                    if (m.geometry && m.geometry.type === 'OctahedronGeometry') {
+                        m.rotation.y += delta * 1.8;
+                    }
+                });
+            }
+
+            // 平滑相机插值
+            if (isAnimatingCamera) {
+                camTheta += (desiredTheta - camTheta) * 0.06;
+                camPhi += (desiredPhi - camPhi) * 0.06;
+                camRadius += (desiredRadius - camRadius) * 0.06;
+                targetLookAt.lerp(desiredLookAt, 0.06);
+            } else if (!isDragging) {
+                camTheta += 0.0008;
+            }
+
+            camera.position.x = targetLookAt.x + camRadius * Math.sin(camPhi) * Math.sin(camTheta);
+            camera.position.y = targetLookAt.y + camRadius * Math.cos(camPhi);
+            camera.position.z = targetLookAt.z + camRadius * Math.sin(camPhi) * Math.cos(camTheta);
+            camera.lookAt(targetLookAt);
+
+            // 主体思想塔火炬跳动效果
+            if (dynamicObjects.torchFlame) {
+                const flicker = 1 + Math.sin(elapsed * 9) * 0.06 + Math.cos(elapsed * 15) * 0.04;
+                dynamicObjects.torchFlame.scale.set(flicker, 1 + Math.sin(elapsed * 7) * 0.08, flicker);
+                if (dynamicObjects.torchLight && isNight) {
+                    dynamicObjects.torchLight.intensity = 3.2 + Math.sin(elapsed * 11) * 0.7;
+                }
+            }
+
+            // 大同江双喷泉水珠动画
+            dynamicObjects.fountainParticles.forEach(({ points, velocities }) => {
+                const posAttr = points.geometry.attributes.position;
+                for (let i = 0; i < velocities.length; i++) {
+                    let y = posAttr.getY(i) + velocities[i];
+                    if (y > 26) y = 0;
+                    posAttr.setY(i, y);
+                }
+                posAttr.needsUpdate = true;
+            });
+
+            // 大同江波光流动
+            if (dynamicObjects.riverMesh && dynamicObjects.riverMesh.material.normalMap) {
+                const wn = dynamicObjects.riverMesh.material.normalMap;
+                wn.offset.y -= delta * 0.05; wn.offset.x += delta * 0.012;
+            }
+            if (window._oceanNormal) {
+                window._oceanNormal.offset.x += delta * 0.004;
+                window._oceanNormal.offset.y -= delta * 0.006;
+            }
+
+            // 节日烟花更新
+            if (isNight && viewMode !== 'glb' && Math.random() < 0.025) {
+                spawnFirework();
+            }
+            for (let i = dynamicObjects.fireworks.length - 1; i >= 0; i--) {
+                const fw = dynamicObjects.fireworks[i];
+                fw.life -= delta * 0.65;
+                if (fw.life <= 0) {
+                    scene.remove(fw.points);
+                    fw.points.geometry.dispose();
+                    fw.points.material.dispose();
+                    dynamicObjects.fireworks.splice(i, 1);
+                    continue;
+                }
+                fw.points.material.opacity = fw.life;
+                const posAttr = fw.points.geometry.attributes.position;
+                for (let j = 0; j < fw.vels.length; j++) {
+                    fw.vels[j].y -= delta * 0.25;
+                    posAttr.setXYZ(
+                        j,
+                        posAttr.getX(j) + fw.vels[j].x,
+                        posAttr.getY(j) + fw.vels[j].y,
+                        posAttr.getZ(j) + fw.vels[j].z
+                    );
+                }
+                posAttr.needsUpdate = true;
+            }
+
+            updateFloatingTags();
+            renderer.render(scene, camera);
+        }
+
+        function initApp() {
+            try {
+                const container = document.getElementById('canvas-container');
+                scene = new THREE.Scene();
+                scene.background = new THREE.Color(0x050b18);
+                scene.fog = new THREE.FogExp2(0x050b18, 0.0028);
+
+                camera = new THREE.PerspectiveCamera(45, window.innerWidth / window.innerHeight, 1, 1000);
+
+                renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
+                renderer.setSize(window.innerWidth, window.innerHeight);
+                renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+                renderer.shadowMap.enabled = true;
+                renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+                renderer.toneMapping = THREE.ACESFilmicToneMapping;
+                renderer.toneMappingExposure = 1.15;
+                container.appendChild(renderer.domElement);
+
+                // 场景光照系统
+                const ambientLight = new THREE.AmbientLight(0x8fa8d6, 0.25);
+                scene.add(ambientLight);
+                dynamicObjects.ambientLight = ambientLight;
+
+                const hemiLight = new THREE.HemisphereLight(0x60a5fa, 0x1e293b, 0.3);
+                scene.add(hemiLight);
+                dynamicObjects.hemiLight = hemiLight;
+
+                const dirLight = new THREE.DirectionalLight(0x8ab4f8, 0.65);
+                dirLight.position.set(70, 120, 60);
+                dirLight.castShadow = true;
+                dirLight.shadow.mapSize.width = 2048;
+                dirLight.shadow.mapSize.height = 2048;
+                dirLight.shadow.camera.near = 10;
+                dirLight.shadow.camera.far = 320;
+                const d = 110;
+                dirLight.shadow.camera.left = -d;
+                dirLight.shadow.camera.right = d;
+                dirLight.shadow.camera.top = d;
+                dirLight.shadow.camera.bottom = -d;
+                scene.add(dirLight);
+                dynamicObjects.dirLight = dirLight;
+
+                const textures = createPBRTextures();
+                sharedTextures = textures;
+                scene.environment = isNight ? textures.envNight : textures.envDay;
+                buildKoreaCountryMap(textures);
+
+                // 添加星空粒子
+                const starGeo = new THREE.BufferGeometry();
+                const starCount = 1200;
+                const starPos = new Float32Array(starCount * 3);
+                for (let i = 0; i < starCount; i++) {
+                    const r = 240 + Math.random() * 180;
+                    const theta = Math.random() * Math.PI * 2;
+                    const phi = Math.random() * Math.PI * 0.48;
+                    starPos[i * 3] = r * Math.sin(phi) * Math.cos(theta);
+                    starPos[i * 3 + 1] = r * Math.cos(phi) + 20;
+                    starPos[i * 3 + 2] = r * Math.sin(phi) * Math.sin(theta);
+                }
+                starGeo.setAttribute('position', new THREE.BufferAttribute(starPos, 3));
+                const stars = new THREE.Points(
+                    starGeo,
+                    new THREE.PointsMaterial({ color: 0xffffff, size: 1.1, transparent: true, opacity: 0.85 })
+                );
+                scene.add(stars);
+                dynamicObjects.stars = stars;
+                scene.add(importedModelGroup);
+
+                createFloatingTags();
+                bindUIEvents();
+
+                // 隐藏加载遮罩并启动渲染循环
+                setTimeout(() => {
+                    const loader = document.getElementById('loader-overlay');
+                    loader.style.opacity = '0';
+                    loader.style.visibility = 'hidden';
+                }, 450);
+
+                animate();
+            } catch (err) {
+                console.error('3D 场景初始化异常:', err);
+                document.getElementById('loader-status').textContent = 'WebGL 场景初始化出错，请刷新页面重试。';
+            }
+        }
+
+        window.onload = initApp;
+    </script>
+</body>
+</html>
